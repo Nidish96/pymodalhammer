@@ -19,12 +19,18 @@ from typing import List, Optional, Sequence
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QMarginsF, QPoint, QRect, QSize, QSizeF, Qt
-from PySide6.QtGui import QPageLayout, QPageSize, QPainter, QPdfWriter, QPixmap
+from PySide6.QtGui import QColor, QPageLayout, QPageSize, QPainter, QPdfWriter, QPixmap
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
-COLOR_A = "#2b7bb9"
-COLOR_B = "#d35400"
-EST_COLORS = {"H1": "#2b7bb9", "H2": "#e67e22", "Hv": "#27ae60"}
+from .colors import C
+
+
+def status_color(status: str, alpha: int = 255, included: bool = True) -> QColor:
+    """Colour of a hit's state in the current theme (neutral grey if it is not averaged)."""
+    col = QColor(C.status(status) if included else C.gray)
+    col.setAlpha(min(255, alpha * 8 // 5) if C.dark and alpha < 255 else alpha)    # faint, but visible on dark
+    return col
+
 
 
 class DualAxisPlot(pg.PlotWidget):
@@ -41,8 +47,8 @@ class DualAxisPlot(pg.PlotWidget):
         pi.getAxis("right").linkToView(self.vb2)
         self.vb2.setXLink(pi)
         pi.vb.sigResized.connect(self._sync)
-        self.curve_a = pi.plot(pen=pg.mkPen(COLOR_A, width=1))
-        self.curve_b = pg.PlotDataItem(pen=pg.mkPen(COLOR_B, width=1))
+        self.curve_a = pi.plot(pen=pg.mkPen(C.A, width=1))
+        self.curve_b = pg.PlotDataItem(pen=pg.mkPen(C.B, width=1))
         self.vb2.addItem(self.curve_b)
         if downsample:
             for c in (self.curve_a, self.curve_b):
@@ -67,14 +73,14 @@ class DualAxisPlot(pg.PlotWidget):
     def set_curves(self, x, ya, label_a="", unit_a="", yb=None, label_b="", unit_b=""):
         pi = self.getPlotItem()
         self.curve_a.setData(x, ya)
-        pi.setLabel("left", label_a, unit_a, color=COLOR_A)
+        pi.setLabel("left", label_a, unit_a, color=C.A)
         if yb is None:
             self.curve_b.setData([], [])
             pi.hideAxis("right")
         else:
             self.curve_b.setData(x, yb)
             pi.showAxis("right")
-            pi.setLabel("right", label_b, unit_b, color=COLOR_B)
+            pi.setLabel("right", label_b, unit_b, color=C.B)
             self.vb2.enableAutoRange(axis=pg.ViewBox.YAxis)
         self._sync()
 
@@ -86,7 +92,7 @@ class DualAxisPlot(pg.PlotWidget):
 
     def add_separator(self, x: float):
         ln = pg.InfiniteLine(pos=x, angle=90, movable=False,
-                             pen=pg.mkPen("#7f8c8d", width=1, style=Qt.DashLine))
+                             pen=pg.mkPen(C.gray, width=1, style=Qt.DashLine))
         self.addItem(ln)
         self._deco.append(ln)
 
@@ -98,7 +104,7 @@ class DualAxisPlot(pg.PlotWidget):
         self._deco.append(reg)
 
     def add_label(self, x: float, y: float, text: str, highlight: bool = False):
-        color = "#1e8449" if highlight else "#2c3e50"
+        color = C.ok if highlight else C.ink
         weight = "bold" if highlight else "normal"
         lbl = pg.TextItem(html=f"<span style='color:{color}; font-size:8pt; font-weight:{weight}'>"
                                f"{text}</span>", anchor=(0.5, 0))
@@ -144,13 +150,13 @@ class FRFStack(QWidget):
         self.p_ph.setXLink(self.p_mag)
         self.p_coh.setXLink(self.p_mag)
         self.legend = self.p_mag.addLegend(offset=(-10, 10))
-        self.mag = {k: self.p_mag.plot(pen=pg.mkPen(c, width=1.5), name=k) for k, c in EST_COLORS.items()}
-        self.ph = {k: self.p_ph.plot(pen=pg.mkPen(c, width=1.2)) for k, c in EST_COLORS.items()}
-        self.coh = self.p_coh.plot(pen=pg.mkPen("#8e44ad", width=1.5))
+        self.mag = {k: self.p_mag.plot(pen=pg.mkPen(c, width=1.5), name=k) for k, c in C.est.items()}
+        self.ph = {k: self.p_ph.plot(pen=pg.mkPen(c, width=1.2)) for k, c in C.est.items()}
+        self.coh = self.p_coh.plot(pen=pg.mkPen(C.purple, width=1.5))
         self.band_lines = []
         for p in (self.p_coh, self.p_mag, self.p_ph):
             for _ in range(2):
-                ln = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen("#95a5a6", style=Qt.DashLine))
+                ln = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen(C.muted, style=Qt.DashLine))
                 ln.setVisible(False)
                 p.addItem(ln)
                 self.band_lines.append(ln)
@@ -172,7 +178,7 @@ class FRFStack(QWidget):
 
     def set_frf(self, f, curves: dict, coh=None, mag_label="|H|"):
         """curves: {'H1': complex array or None, ...}; f must exclude DC (log axis)."""
-        for k in EST_COLORS:
+        for k in C.est:
             H = curves.get(k)
             if H is None:
                 self.mag[k].setData([], [])
@@ -201,11 +207,11 @@ class FRFStack(QWidget):
         for k, c in list(self.mag.items()) + list(self.ph.items()):
             c.setSymbol("o" if on else None)
             c.setSymbolSize(5)
-            c.setSymbolBrush(EST_COLORS[k])
+            c.setSymbolBrush(C.est[k])
             c.setSymbolPen(None)
         self.coh.setSymbol("o" if on else None)
         self.coh.setSymbolSize(5)
-        self.coh.setSymbolBrush("#8e44ad")
+        self.coh.setSymbolBrush(C.purple)
         self.coh.setSymbolPen(None)
 
     def clear(self):

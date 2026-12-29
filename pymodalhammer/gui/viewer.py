@@ -21,16 +21,17 @@ from typing import List, Optional
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..config import FORCE_WINDOWS, RESP_WINDOWS
-from ..processing import STATUS_COLORS, Windows, hit_spectra
+from ..processing import Windows, hit_spectra
 from ..results import Run, find_runs, frf_table, load_hits, recompute, scan_run
 from .compare import CompareTab
-from .plots import COLOR_A, COLOR_B, EST_COLORS, FRFStack, export_dialog
+from .colors import SOLID, C
+from .plots import FRFStack, export_dialog, status_color
 
 SRC_TICKED = "Recomputed from the ticked hits (TDMS)"
 SRC_STORED = "Stored UFF files"
@@ -135,7 +136,7 @@ class ViewerTab(QWidget):
         self.est_cb = {k: QCheckBox(k) for k in ("H1", "H2", "Hv")}
         for k, cb in self.est_cb.items():
             cb.setChecked(k == "H1")
-            cb.setStyleSheet(f"QCheckBox {{ color: {EST_COLORS[k]}; font-weight: bold }}")
+            cb.setStyleSheet(f"QCheckBox {{ color: {C.est[k]}; font-weight: bold }}")
             cb.toggled.connect(self._draw)
         self.frf_info = QLabel()
         self.frf = FRFStack()
@@ -157,8 +158,8 @@ class ViewerTab(QWidget):
 
         # ---------------- time page
         self.ch_a, self.ch_b = QComboBox(), QComboBox()
-        self.ch_a.setStyleSheet(f"QComboBox {{ color: {COLOR_A} }}")
-        self.ch_b.setStyleSheet(f"QComboBox {{ color: {COLOR_B} }}")
+        self.ch_a.setStyleSheet(f"QComboBox {{ color: {C.A} }}")
+        self.ch_b.setStyleSheet(f"QComboBox {{ color: {C.B} }}")
         for c in (self.ch_a, self.ch_b):
             c.currentIndexChanged.connect(self._draw)
         self.t_win = QCheckBox("show windows")
@@ -217,7 +218,7 @@ class ViewerTab(QWidget):
         sl = QVBoxLayout(sp_page)
         sl.addLayout(sh)
         sp_lbl = QLabel("Fourier transform |X(f)| of every ticked hit (faint), the selected hit (bold) and their "
-                        "RMS average (black).")
+                        "RMS average (thick).")
         sp_lbl.setWordWrap(True)
         sp_lbl.setMinimumWidth(100)
         sl.addWidget(sp_lbl)
@@ -267,25 +268,35 @@ class ViewerTab(QWidget):
         self.run_sel.blockSignals(False)
         self.compare.set_runs(runs)
         if not runs:
-            self.summary.setText("No runs found here (a run folder holds a setup.json).")
+            self.summary.setText(f"<span style='color:{C.red}'>No runs found here (a run folder holds a "
+                                 "setup.json).</span>")
             return
         i = self.run_sel.findData(select) if select else self.run_sel.count() - 1
         self.run_sel.setCurrentIndex(max(i, 0))
         self._load_run()
+
+    @staticmethod
+    def _badge(run: Run) -> str:
+        """What kind of point this is, as a coloured badge in front of the summary."""
+        if run.cfg is None:
+            return ""
+        kind, title = (("harmonic", "TIME DATA ONLY") if len(run.channels) < 2 else
+                       ("save", "ROVING HAMMER") if run.cfg.save.roving else ("probe", "FIXED HAMMER"))
+        return f"<span style='background:{SOLID[kind]}; color:white; padding:2px 6px'><b>{title}</b></span>&nbsp; "
 
     def _load_run(self, *_):
         f = self.run_sel.currentData()
         if not f:
             return
         self.run = run = scan_run(f)
-        self.summary.setText(run.summary_html())
+        self.summary.setText(self._badge(run) + run.summary_html())
         if not run.ok:
             return
         try:
             hits = load_hits(run)
         except Exception as e:
             hits = []
-            self.summary.setText(run.summary_html() + f"<br><span style='color:#c0392b'>Cannot read hits: {e}</span>")
+            self.summary.setText(self._badge(run) + run.summary_html() + f"<br><span style='color:{C.red}'>Cannot read hits: {e}</span>")
         self.hits.blockSignals(True)
         self.hits.clear()
         ref = run.ref_i
@@ -295,7 +306,7 @@ class ViewerTab(QWidget):
                                  + (f"  — {h['reason']}" if h["reason"] else ""))
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if h["included"] else Qt.Unchecked)
-            it.setBackground(QBrush(QColor(*STATUS_COLORS.get(h["status"], (127, 127, 127)), 50)))
+            it.setBackground(QBrush(status_color(h["status"], 50)))
             it.setToolTip(h["checks"])
             it.setData(Qt.UserRole, h["group"])
             self.hits.addItem(it)
@@ -450,24 +461,24 @@ class ViewerTab(QWidget):
         for k, h in enumerate(hits):
             if h["group"] not in ticked or k == cur:
                 continue
-            col = QColor(*STATUS_COLORS.get(h["status"], (127, 127, 127)), 70)
+            col = status_color(h["status"], 70)
             self.p_ta.plot(t, h["data"][a], pen=pg.mkPen(col, width=1))
             self.p_tb.plot(t, h["data"][b], pen=pg.mkPen(col, width=1))
         if 0 <= cur < len(hits):
             h = hits[cur]
-            self.p_ta.plot(t, h["data"][a], pen=pg.mkPen(COLOR_A, width=2))
-            self.p_tb.plot(t, h["data"][b], pen=pg.mkPen(COLOR_B, width=1.5))
+            self.p_ta.plot(t, h["data"][a], pen=pg.mkPen(C.A, width=2))
+            self.p_tb.plot(t, h["data"][b], pen=pg.mkPen(C.B, width=1.5))
             if self.t_trig.isChecked() and h["trigger"] is not None:
                 tr = h["trigger"]
                 sc = np.max(np.abs(h["data"][a])) / (np.max(np.abs(tr)) + 1e-30)
-                self.p_ta.plot(t, tr * sc, pen=pg.mkPen("#8e44ad", width=1.5), stepMode=None)
+                self.p_ta.plot(t, tr * sc, pen=pg.mkPen(C.purple, width=1.5), stepMode=None)
             self.p_ta.setTitle(f"Hit {h['number']} ({h['status']}) bold; other ticked hits faint")
         if self.t_win.isChecked():
             w = Windows.make(self._acq_now(), n, run.fs, pre)
             for p, i in ((self.p_ta, a), (self.p_tb, b)):
                 pk = max([np.max(np.abs(h["data"][i])) for h in hits] + [1e-30])
                 win = w.w_force_only * w.w_exp if i == run.ref_i else w.w_exp
-                p.plot(t, win * pk, pen=pg.mkPen("#1e8449", width=1.5, style=Qt.DashLine))
+                p.plot(t, win * pk, pen=pg.mkPen(C.ok, width=1.5, style=Qt.DashLine))
         for p, i in ((self.p_ta, a), (self.p_tb, b)):
             c = run.channels[i]
             p.setLabel("left", c.name, c.units)
@@ -502,12 +513,12 @@ class ViewerTab(QWidget):
             a = spec(h)
             acc.append(a ** 2)
             if k != cur:
-                col = QColor(*STATUS_COLORS.get(h["status"], (127, 127, 127)), 70)
+                col = status_color(h["status"], 70)
                 self.p_sp.plot(f, y(a), pen=pg.mkPen(col, width=1))
         if 0 <= cur < len(hits):
-            self.p_sp.plot(f, y(spec(hits[cur])), pen=pg.mkPen(COLOR_A, width=2))
+            self.p_sp.plot(f, y(spec(hits[cur])), pen=pg.mkPen(C.A, width=2))
         if acc:
-            self.p_sp.plot(f, y(np.sqrt(np.mean(acc, axis=0))), pen=pg.mkPen("k", width=2))
+            self.p_sp.plot(f, y(np.sqrt(np.mean(acc, axis=0))), pen=pg.mkPen(C.plot_fg, width=2.5))
         c = run.channels[i]
         self.p_sp.setLabel("left", f"|{c.name}|" + (" (dB re 1)" if db else ""), "" if db else f"{c.units}·s")
 

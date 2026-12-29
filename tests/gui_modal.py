@@ -24,7 +24,7 @@ from pymodalhammer.results import find_runs
 
 app = QApplication(sys.argv)
 import pyqtgraph as pg                                  # as in __main__.py
-pg.setConfigOptions(antialias=True, background="w", foreground="k")
+pg.setConfigOptions(antialias=True)
 QSettings("pymodalhammer", "pymodalhammer-test").clear()
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
 dialogs = []

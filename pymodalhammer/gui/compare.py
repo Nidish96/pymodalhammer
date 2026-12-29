@@ -23,10 +23,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
                                QListWidgetItem, QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
 from ..results import amplitude_spectra, find_runs, frf_table, scan_run, time_records
+from .colors import C
 from .plots import export_dialog
-
-PALETTE = ["#2b7bb9", "#d35400", "#27ae60", "#8e44ad", "#c0392b", "#16a085", "#7f8c8d", "#f39c12",
-           "#2c3e50", "#e84393"]
 
 
 class CompareTab(QWidget):
@@ -258,7 +256,7 @@ class CompareTab(QWidget):
             if d is None:
                 skipped.append(f"{label} (no '{name}')")
                 continue
-            color = PALETTE[i % len(PALETTE)]
+            color = C.series[i % len(C.series)]
             pen = pg.mkPen(color, width=1.5)
             y = d["amp"] if spec else d[est]
             if y is None:
@@ -321,7 +319,7 @@ class CompareTab(QWidget):
                 if self.norm.isChecked():
                     y = y / (h["ref_peak"] or 1.0)
                 ys.append(y)
-            color = PALETTE[i % len(PALETTE)]
+            color = C.series[i % len(C.series)]
             if mode == 3:
                 ys = [np.mean(ys, axis=0)]
                 label += f"  (mean of {len(chosen)})"

@@ -31,7 +31,7 @@ out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/hammer_shots"
 os.makedirs(out, exist_ok=True)
 app = QApplication(sys.argv)
 app.setStyle("Fusion")
-pg.setConfigOptions(antialias=True, background="w", foreground="k")
+pg.setConfigOptions(antialias=True)
 QSettings("pymodalhammer", "pymodalhammer-test").clear()
 # never block on a dialog in the test: answer Yes / OK
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)

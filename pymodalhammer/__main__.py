@@ -12,8 +12,10 @@
 
 import os
 import sys
+from pathlib import Path
 
 import pyqtgraph as pg
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from .gui.main_window import MainWindow
@@ -26,12 +28,25 @@ def _quiet_qt_noise() -> None:
         os.environ["QT_LOGGING_RULES"] = (rules + ";" if rules else "") + "qt.qpa.wayland.textinput=false"
 
 
+def _app_icon():
+    """Window/taskbar icon: pymodalhammer/resources/icon.png (or .ico) if there is one, else Qt's own."""
+    for name in ("icon.png", "icon.ico"):
+        path = Path(__file__).resolve().parent / "resources" / name
+        if path.is_file():
+            return QIcon(str(path))
+    return None
+
+
 def main() -> int:
     _quiet_qt_noise()
     app = QApplication(sys.argv)
     app.setApplicationName("pymodalhammer")
+    app.setDesktopFileName("pymodalhammer")    # lets Linux desktops match pymodalhammer.desktop
+    icon = _app_icon()
+    if icon is not None:
+        app.setWindowIcon(icon)
     app.setStyle("Fusion")
-    pg.setConfigOptions(antialias=True, background="w", foreground="k")
+    pg.setConfigOptions(antialias=True)        # plot colours are set by the theme (gui/theme.py)
     w = MainWindow()
     w.show()
     return app.exec()

@@ -41,9 +41,14 @@ PAIRS: Dict[str, tuple] = {
 # Plot background / foreground (axes, ticks, axis labels, titles, legend text)
 PLOT = {"light": ("#ffffff", "#000000"), "dark": ("#1e1f22", "#c8ccd2")}
 
+# Hit states (processing.py) -> colour names, used for list rows, curves and counts
+STATUS = {"accepted": "green", "flagged": "yellow", "rejected": "red", "pending": "link",
+          "removed": "gray", "probe": "purple"}
+
 # Solid fills behind white text (buttons, badges): the same in both themes, never re-mapped.
 SOLID = {"go": "#1f8a4c", "stop": "#c23a2c", "pq": "#c44f00", "harmonic": "#138d75",
-         "stepped": "#7d3c98", "random": "#2471a3"}
+         "stepped": "#7d3c98", "random": "#2471a3",
+         "save": "#2471a3", "probe": "#7d3c98"}
 
 LIGHT_TO_DARK = {lt: dk for lt, dk in PAIRS.values()}
 DARK_TO_LIGHT = {dk: lt for lt, dk in PAIRS.values()}
@@ -79,6 +84,9 @@ class _Colors:
         return [getattr(self, n) for n in
                 ("blue", "orange", "green", "purple", "red", "teal", "gray", "yellow", "ink", "pink")]
 
+    def status(self, status: str) -> str:     # a hit's state
+        return getattr(self, STATUS.get(status, "gray"))
+
     @property
     def plot_bg(self) -> str:
         return PLOT["dark" if self.dark else "light"][0]
@@ -89,6 +97,12 @@ class _Colors:
 
 
 C = _Colors()
+
+
+def solid_button(kind: str, pad: str = "0 18px") -> str:
+    """Style sheet of a coloured main button (Start, Stop, Save …)."""
+    return (f"QPushButton {{ background:{SOLID[kind]}; color:white; font-weight:bold; border-radius:4px; "
+            f"padding:{pad} }} QPushButton:disabled {{ background:{C.muted} }}")
 
 
 def remap(text: str, to_dark: bool) -> str:

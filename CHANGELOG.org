@@ -16,6 +16,10 @@
 - Simulation: the signs of the simulated FRFs follow the hammer and sensor directions (a drive point
   hit along −Z on a +Z accelerometer is negative, as on a real structure); the log gives the mode
   frequencies as simulated.
+- Light and dark mode as in pymodalshaker: View → Dark mode (Ctrl+Shift+D) or the button in the
+  status bar; switches everything in place, also during a measurement; the choice is remembered.
+- The look follows pymodalshaker: same colours, buttons, page background and status bar; a badge on
+  the Measurement tab shows the current point, one in the Data Viewer the kind of run; Help → About.
 
 * 0.1.0b1 — first beta (November 2026)
 First public release of pymodalhammer under the GNU GPL v3 or later.

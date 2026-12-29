@@ -35,6 +35,7 @@ known reference before relying on them.
   FE modes, before the test (effective independence, QR, MinMAC).
 - *Time data only*: with just the hammer channel (no responses) the hits are recorded and saved as
   time data, with the same trigger settings and external trigger output, and no FRFs.
+- *Light and dark mode* (/View → Dark mode/, =Ctrl+Shift+D=, or the button in the status bar).
 - *Simulation mode*: try everything without hardware.
 
 * Install and run
@@ -77,6 +78,7 @@ QT_QPA_PLATFORM=offscreen python tests/gui_probe_pulse.py
 QT_QPA_PLATFORM=offscreen python tests/gui_time_only.py
 python tests/test_modal.py
 QT_QPA_PLATFORM=offscreen python tests/gui_modal.py
+QT_QPA_PLATFORM=offscreen python tests/gui_theme.py
 #+end_src
 
 * Status
