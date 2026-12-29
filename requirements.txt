@@ -5,3 +5,4 @@ scipy>=1.9
 nidaqmx>=0.9
 pyuff>=2.4
 npTDMS>=1.7
+h5py>=3.7

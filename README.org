@@ -25,6 +25,14 @@ known reference before relying on them.
 - Saves FRFs as UFF 58 and time data as TDMS, with hit and trigger logs.
 - *Data Viewer*: FRFs, time data and spectra of saved points, re-processing, and comparison of
   several points (FRF, spectrum, time data).
+- *Modal Fitting*: natural frequencies, damping and mode shapes from all saved points of a test as
+  one FRF matrix (roving hammer: one reference per hammer position); CMIF/QMIF/MMIF/NMIF,
+  stabilization diagram, PolyMAX, RFP, IRFP, LSCE, ERA and subspace solvers, nonlinear refinement,
+  mass-normalised shapes; saved as JSON, CSV and UFF 55.
+- *Mode Shapes and SEREP*: the test shapes on an FE model (MED files from Code_Aster / Salome-Meca),
+  expansion to all FE nodes, MAC against the FE modes, export to ParaView (=.vtu=) and UFF.
+- *Sensor placement wizard* (Tools menu): where to put the sensors and hammer positions, from the
+  FE modes, before the test (effective independence, QR, MinMAC).
 - *Time data only*: with just the hammer channel (no responses) the hits are recorded and saved as
   time data, with the same trigger settings and external trigger output, and no FRFs.
 - *Simulation mode*: try everything without hardware.
@@ -42,8 +50,13 @@ The user manual is [[file:docs/pymodalhammer_manual.org][docs/pymodalhammer_manu
 =docs/export_pdf.sh= or =C-c C-e l p= in Emacs (needs XeLaTeX and the DejaVu fonts).
 
 * Modal analysis post-processing
-The modal results saved by pymodalhammer can be used for modal analysis post-processing, including
-modal fitting and SEREP, in the
+Tab 5 (/Modal Fitting/) fits the modes of all points of a test, tab 6 (/Mode Shapes/) shows them on
+an FE model with SEREP expansion and MAC, and /Tools → Sensor placement wizard…/ plans the test from
+the FE modes. These three come from the companion program
+[[https://github.com/Nidish96/pymodalshaker][pymodalshaker]]; saved modal models can be opened in either.
+
+The modal results saved by pymodalhammer can also be used for modal analysis post-processing,
+including modal fitting and SEREP, in the
 [[https://github.com/Nidish96/SDynPy-WorkBench/tree/main][SDynPy WorkBench]].
 
 * Project layout
@@ -52,7 +65,7 @@ modal fitting and SEREP, in the
 | =pymodalhammer/=       | the program (=gui/= holds the tabs)                               |
 | =docs/=                | the user manual (Org and PDF) and its screenshots                |
 | =tests/=               | automated tests (simulation, mock NI driver, GUI workflows)      |
-| =tools/=               | =make_screenshots.py=: regenerates the manual's screenshots       |
+| =tools/=               | =make_screenshots.py=, =make_modal_screenshots.py=: the manual's screenshots |
 
 * Tests
 #+begin_src sh
@@ -62,6 +75,8 @@ QT_QPA_PLATFORM=offscreen python tests/gui_smoke.py /tmp/shots
 QT_QPA_PLATFORM=offscreen python tests/gui_autoadvance.py
 QT_QPA_PLATFORM=offscreen python tests/gui_probe_pulse.py
 QT_QPA_PLATFORM=offscreen python tests/gui_time_only.py
+python tests/test_modal.py
+QT_QPA_PLATFORM=offscreen python tests/gui_modal.py
 #+end_src
 
 * Status

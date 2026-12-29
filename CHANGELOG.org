@@ -5,6 +5,17 @@
   and saves the hits as time data (TDMS, optional UFF 58 time records, hit and trigger logs) with
   the usual trigger, checks and external trigger output; no FRFs are computed or saved. The
   decay check is skipped without responses.
+- Modal Fitting tab (5): all points of a test as one FRF matrix (roving hammer: one reference per
+  hammer position) or a single point or UFF file; indicator functions, stabilization diagram, six
+  pole solvers, nonlinear refinement, mass-normalised shapes, relabelling; JSON, CSV and UFF 55.
+- Mode Shapes tab (6): FE results from MED files, sensors with local axes, animated shapes, SEREP
+  expansion, MAC, export to VTU and UFF.
+- Sensor placement wizard (Tools menu, tab 0): sensor places from the FE modes; inputs (hammer
+  positions) and how well they excite each mode; sensor and input lists as CSV.
+  These three come from the companion program pymodalshaker. New dependency: h5py.
+- Simulation: the signs of the simulated FRFs follow the hammer and sensor directions (a drive point
+  hit along −Z on a +Z accelerometer is negative, as on a real structure); the log gives the mode
+  frequencies as simulated.
 
 * 0.1.0b1 — first beta (November 2026)
 First public release of pymodalhammer under the GNU GPL v3 or later.

@@ -11,7 +11,7 @@ requires-python = ">=3.9"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "The pymodalhammer authors" }]
-keywords = ["modal testing", "impact hammer", "FRF", "NI-DAQmx", "cDAQ", "UFF", "TDMS", "vibration"]
+keywords = ["modal testing", "impact hammer", "FRF", "modal fitting", "SEREP", "sensor placement", "NI-DAQmx", "cDAQ", "UFF", "TDMS", "vibration"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
@@ -28,6 +28,7 @@ dependencies = [
     "nidaqmx>=0.9",
     "pyuff>=2.4",
     "npTDMS>=1.7",
+    "h5py>=3.7",
 ]
 
 [project.gui-scripts]
