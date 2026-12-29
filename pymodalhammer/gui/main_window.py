@@ -23,7 +23,7 @@ import traceback
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QLabel, QMainWindow, QMessageBox, QScrollArea,
-                               QSizePolicy, QTabWidget)
+                               QSizePolicy, QTabBar, QTabWidget, QToolButton)
 
 from ..backends import discover_devices, make_backend
 from ..config import DONE_ACTIONS, AppConfig, default_config
@@ -33,6 +33,9 @@ from ..processing import PointSession
 from .acquisition_setup import AcquisitionSetup
 from .channel_setup import ChannelTable
 from .measurement import MeasurementTab
+from .modal_fit import ModalFitTab
+from .placement_tab import PlacementTab
+from .shapes_tab import ModeShapesTab
 from .viewer import ViewerTab
 
 
@@ -135,6 +138,9 @@ class MainWindow(QMainWindow):
         self.acq = AcquisitionSetup()
         self.meas = MeasurementTab()
         self.viewer = ViewerTab()
+        self.modal = ModalFitTab()
+        self.shapes = ModeShapesTab(self.modal)
+        self.placement = None                          # tab 0, made when it is asked for (Tools menu)
         self.tabs = QTabWidget()
         self._pages = {}
         for wdg, title in ((self.chan, "1 · Channel Setup"), (self.acq, "2 · Acquisition Setup"),
@@ -144,6 +150,9 @@ class MainWindow(QMainWindow):
             sc = PageScroll(wdg)
             self._pages[wdg] = sc
             self.tabs.addTab(sc, title)
+        # the modal tabs fill the window with their own splitters and plots (no page scrolling)
+        self.tabs.addTab(self.modal, "5 · Modal Fitting")
+        self.tabs.addTab(self.shapes, "6 · Mode Shapes")
         self.tabs.setStyleSheet("QTabBar::tab { padding: 8px 18px; font-size: 10.5pt }")
         self.setCentralWidget(self.tabs)
         self._viewer_pending = None
@@ -170,6 +179,8 @@ class MainWindow(QMainWindow):
         self.act_sim_auto.setChecked(True)
         self.act_sim_auto.setToolTip("Off: the simulated hammer only strikes when you press 'Simulate a hit'")
         h.addAction(self.act_sim_auto)
+        t = self.menuBar().addMenu("&Tools")
+        self._act(t, "Sensor &placement wizard…", self.open_placement)
 
         # ---------------- wiring
         self.chan.changed.connect(self._update_channel_names)
@@ -216,6 +227,20 @@ class MainWindow(QMainWindow):
             folder, parent = self._viewer_pending
             self._viewer_pending = None
             self.viewer.open_folder(folder, parent=parent)
+
+    # ------------------------------------------------------------------ sensor placement
+    def open_placement(self):
+        """Tools → Sensor placement wizard: tab 0, with the FE model of the Mode Shapes tab."""
+        if self.placement is None:
+            self.placement = PlacementTab(self.shapes)
+            self.placement.show_shapes.connect(lambda: self.tabs.setCurrentWidget(self.shapes))
+        if self.tabs.indexOf(self.placement) < 0:
+            self.tabs.insertTab(0, self.placement, "0 · Sensor Placement")
+            close = QToolButton(text="✕", autoRaise=True,
+                                toolTip="Close this tab (the sensors are kept until the program ends)")
+            close.clicked.connect(lambda: self.tabs.removeTab(self.tabs.indexOf(self.placement)))
+            self.tabs.tabBar().setTabButton(0, QTabBar.RightSide, close)
+        self.tabs.setCurrentWidget(self.placement)
 
     def show_page(self, page):
         self.tabs.setCurrentWidget(self._pages.get(page, page))
@@ -574,6 +599,8 @@ class MainWindow(QMainWindow):
         else:
             self._viewer_pending = None              # the newest point wins over one queued earlier
             self.viewer.open_folder(folder, parent=cfg.save.folder)
+        if len(s.channels) > 1:                        # FRFs: all points of the test in the Modal Fitting tab
+            self.modal.offer_run(cfg.save.folder)
         self.meas.advance_point()
         self.session = None
         self.session_cfg = None
@@ -681,5 +708,9 @@ class MainWindow(QMainWindow):
                 self, "Quit", "The current point has unsaved hits. Quit anyway?") != QMessageBox.Yes:
             ev.ignore()
             return
+        self.modal.shutdown()
+        if self.placement is not None:
+            self.placement.shutdown()
+        self.shapes.shutdown()
         self.settings.setValue("last_setup", self.gather_config().to_json())
         ev.accept()

@@ -57,6 +57,13 @@ FRFs, TDMS for time data) that open in modal-analysis software, DIAdem, LabVIEW 
   locked to the sample clock. Every pulse is logged with its exact sample index.
 - *Data Viewer*: FRFs, time data and spectra of saved points; re-processing with other hits or other
   windows; comparison of several points (FRF, amplitude spectrum and time data).
+- *Modal fitting*: natural frequencies, damping and mode shapes from all points of a test at once
+  (roving hammer: one reference per hammer position), with six pole solvers, a stabilization
+  diagram, mass-normalised shapes and UFF 55 export.
+- *Mode shapes and SEREP*: the test shapes on an FE model (Code_Aster / Salome-Meca MED files),
+  expansion to all FE nodes, MAC against the FE modes, export to ParaView and UFF.
+- *Sensor placement wizard*: good places for sensors and hammer positions from the FE modes,
+  before the test.
 - *Time data only*: with just the hammer channel enabled (no responses), the hits are recorded and
   saved as time data, with the same trigger, checks and external trigger output, but without FRFs.
 - *Simulation mode*: a simulated hammer and structure, so everything can be tried without hardware.
@@ -81,7 +88,7 @@ comes *without any warranty*. The full text is in the file =LICENSE=.
 |-----------------------+-------------------------------------------------------------------------------------------|
 | Python                | 3.9 or newer                                                                              |
 | NI-DAQmx driver       | from ni.com, only needed with hardware (Linux and Windows are supported by NI)            |
-| Python packages       | PySide6, pyqtgraph, numpy, scipy, nidaqmx, pyuff, npTDMS (installed automatically)        |
+| Python packages       | PySide6, pyqtgraph, numpy, scipy, nidaqmx, pyuff, npTDMS, h5py (installed automatically)  |
 | Hardware (optional)   | an NI CompactDAQ chassis with IEPE input modules; optionally an AO or DO module for the external trigger |
 
 ** Installing
@@ -100,8 +107,10 @@ A virtual environment (=python -m venv .venv=) keeps the packages separate from 
 ** First start and simulation mode
 At start-up the program looks for NI devices. If it finds none (or the driver is not installed),
 it starts in *Simulation mode*: the status bar shows =SIMULATION MODE= in orange. A simulated hammer
-then strikes a simulated structure with three modes (at about 123, 348 and 696 Hz with the default
-sampling rate) every 1.6–3.2 s. About one hit in ten is a double hit and the occasional hard hit
+then strikes a simulated structure with three modes (at about 123, 347 and 686 Hz with the default
+sampling rate, damping 1.5, 1.2 and 1.0 %) every 1.6–3.2 s. The structure behaves like a beam over
+nodes 0–9 (shape of mode r at node n: sin((r+1)·π·(n+0.5)/10.5), modal mass 2 kg, motion along Z),
+so the shapes and their scaling found on the Modal Fitting tab can be checked. About one hit in ten is a double hit and the occasional hard hit
 overloads the hammer channel, so every feature can be tried. Use *Hardware → Simulation mode* to
 switch, *Hardware → Refresh NI devices* (F5) after connecting the chassis, and *Hardware → Simulator:
 random hits* to make the simulated hammer strike only when you press *Simulate a hit*.
@@ -122,13 +131,15 @@ The fastest way to learn the program is to do these steps once in simulation mod
    not like, and press *Save point*. The node number advances by one.
 7. Move the hammer to the next point and repeat from step 5.
 8. *Data Viewer*: look at the saved points and compare them (see [[*Data Viewer]]).
+9. *Modal Fitting*: pick the modes from all points together (see [[*Modal Fitting]]), then look at
+   them on an FE model in *Mode Shapes* (see [[*Mode Shapes and SEREP]]).
 
 * The main window
-#+CAPTION: The main window with its four tabs. The status bar at the bottom shows whether the program works with hardware or in simulation.
+#+CAPTION: The main window and its tabs. The status bar at the bottom shows whether the program works with hardware or in simulation.
 #+ATTR_LATEX: :width \textwidth :placement [H]
 [[file:screenshots/01_channel_setup.png]]
 
-The work is organised in four tabs, used from left to right:
+The work is organised in tabs, used from left to right:
 #+ATTR_LATEX: :environment tabularx :width \textwidth :align l|X
 | Tab                    | Purpose                                                                                       |
 |------------------------+-----------------------------------------------------------------------------------------------|
@@ -136,12 +147,16 @@ The work is organised in four tabs, used from left to right:
 | 2 · Acquisition Setup  | record, trigger, windows, averaging, hit checks, external trigger; Probe mode                 |
 | 3 · Measurement        | what to save, the measurement point, the hits and the live results                           |
 | 4 · Data Viewer        | saved points: FRFs, time data, spectra, re-processing and comparison                          |
+| 5 · Modal Fitting      | natural frequencies, damping and mode shapes from the FRFs of all points                      |
+| 6 · Mode Shapes        | the shapes on an FE model, SEREP expansion, MAC                                               |
+| 0 · Sensor Placement   | (Tools menu) where to put sensors and hammer positions, from an FE model, before the test     |
 
 *Menus*
 - *File*: /New setup/ (Ctrl+N), /Open setup…/ (Ctrl+O), /Save setup/ (Ctrl+S), /Save setup as…/,
   /Quit/ (Ctrl+Q). A setup is a JSON file with every setting of every tab. The last setup is
   restored automatically when the program starts.
 - *Hardware*: /Refresh NI devices/ (F5), /Simulation mode/, /Simulator: random hits/.
+- *Tools*: /Sensor placement wizard…/ opens tab 0.
 
 While an acquisition runs, the settings that must not change are locked; they unlock when it stops.
 Every tab scrolls if the screen is smaller than its content, so the window can always be maximised.
@@ -588,6 +603,271 @@ in a roving-hammer test every curve is one hammer position. The legend shows the
 
 Every view has an /Export image…/ button (PNG at 2× resolution, SVG or PDF).
 
+* Modal Fitting
+#+CAPTION: Modal Fitting: all points of a simulated roving-hammer test as one FRF matrix. Band and stabilization diagram on the CMIF (top), measured and synthesized FRF (bottom), fit settings, picked modes and the shape of the selected mode at the hammer positions (left).
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/22_modal_fitting.png]]
+
+This tab extracts natural frequencies, damping ratios and mode shapes from the measured FRFs. The
+algorithms come from the companion program /pymodalshaker/ and follow SDynPy (Sandia National
+Laboratories, GPL v3).
+
+** Choosing the data
+Choose the results folder (/Folder/, /…/, /Scan/). The /Run/ list then offers:
+- *[all N points]*: every saved point of the folder as *one FRF matrix*. This is the usual choice. In
+  a *roving-hammer* test (the same sensors, the hammer moved from point to point) each point adds one
+  reference: the matrix has one column per hammer position. With a *fixed hammer* and sensors moved
+  between points, each point adds responses for the same reference. A response that was not measured
+  for every hammer position is left out, and the tab says so.
+- *[point] …*: a single point (one reference).
+- /UFF file…/: the FRFs (dataset 58) of any UFF file, from a single FRF to several references. You can
+  also drop the file on the tab or paste its path.
+
+The FRFs are recomputed from the averaged hits of each point (as in the Data Viewer), so hits you
+removed or put back are respected; points saved without hits use their H1/H2/Hv UFF files. Points
+with time data only (no response channel) are not listed. All points must have the same record
+length and sample rate. The band starts from Δf up to where the hammer's force spectrum has fallen
+by 10 dB, the range the tip excites reliably.
+
+After a point is saved on the Measurement tab, its folder is opened here the next time you show the
+tab (unless modes are being picked).
+
+** Labels
+*Labels…* changes the names, node IDs and directions of the responses and references. Type them, paste a
+column of node IDs (Ctrl+V), or number the selected responses (or all) from a first node with a step;
+references at a renumbered node follow it. The dialog shows which references have a drive point. The poles
+and picked modes are kept, the shapes are scaled anew, and saved modes carry the new labels. The labels
+hold until the program closes and the original files are never changed: use /Save relabelled FRFs…/ to keep
+them in a new UFF file (dataset 58).
+
+** Negative directions
+A sensor at 1-Z measures the motion at 1+Z with the opposite sign. The tab therefore multiplies motions and
+forces measured along a negative axis by -1: the FRF plots, the shapes and the saved modes are along the
+positive axes, and the lists show, for example, /Hammer (1+Z, measured -Z)/. A hammer hitting at 1-Z on an
+accelerometer at 1+Z is a valid drive point. Strain, pressure and voltage keep their sign. /Labels/ and
+/Save relabelled FRFs/ keep the measured direction and the measured data.
+
+** Steps
+1. Choose the data, the estimator (H1/H2/Hv) and the responses to use. By default the largest group of
+   responses with the same units is ticked.
+2. Choose the indicator function: *CMIF* and *QMIF* peak at modes, *MMIF* and *NMIF* dip towards 0.
+3. Drag the two vertical lines to the band to fit, or type the limits. Dragging elsewhere pans, the wheel
+   zooms. For closely spaced modes, *Shift+drag* zooms to a range, and /Zoom: Mode/ (or a double-click in
+   the table) zooms to the selected mode. Only the view changes, never the band or the poles;
+   /Zoom: Band/ goes back.
+4. Choose the fit method, the maximum order and its step, and switch on *Stabilization diagram*. It is
+   drawn on the same plot (right axis: model order) and follows every change of band and settings. The button
+   fills from left to right while the poles are computed.
+5. Click a pole to pick it; click it again to remove it (or use /Remove/). The synthesized FRFs, the fit
+   quality and the table (f, ζ, modal phase collinearity MPC) are updated after every click.
+6. If needed, *Refine* adjusts the frequency and damping of all picked modes together, so that the
+   synthesized FRFs match the measured ones best (nonlinear least squares). Pick every visible mode in the
+   band first, because a missing mode distorts its neighbours. It runs in the
+   background, the button shows the progress, and a second click stops it. Refined modes carry a * in the /Order/
+   column; *Unrefine* goes back.
+7. *Save modes…* writes the result. *Open modes…* (or dropping the =.json= on the tab) brings it back later with its
+   FRFs, labels, band and settings, so you can pick, remove and refine further. If the FRFs were moved, the program
+   asks for them.
+
+Picked modes are kept when the band moves, so a wide range can be fitted band by band. Modes inside the
+current band are fitted over it, the others over the band they were picked in; overlapping bands are
+merged, and separate bands are fitted independently.
+
+#+begin_quote
+*Damping and the exponential window.* The exponential window adds the damping ratio
+ζ_w = 1/(2π f τ) to every mode (see [[*Windows]]). The fitted damping includes it: subtract ζ_w at each
+mode's frequency, with the τ shown on the Acquisition Setup tab (also stored in =setup.json= as
+=exp_tau_s=).
+#+end_quote
+
+** Methods
+No method is best for all data. If two of them agree on a mode, it is most likely real.
+- *PolyMAX (polyreference LSCF)*: clean diagrams and the usual first choice. Its damping tends low when
+  the FRFs are noisy.
+- *RFP (rational fraction polynomial)*: a denominator D common to all FRFs, solved in one step. It is fast,
+  but it minimises the FRF error multiplied by |D(jω)|, which grows with a high power of the frequency.
+  The high frequencies dominate, and low or weakly excited modes can be missed in wide bands.
+- *IRFP (iterative RFP, reweighted)*: RFP repeated up to 10 times, each time divided by the |D(jω)| of the
+  previous pass (Sanathanan-Koerner iteration), so that every frequency counts by its actual FRF error. The
+  better choice for wide bands and noisy data, but slower.
+- *LSCE / PTD (time domain)*: linear prediction of the impulse responses. For clean data and few modes;
+  the most sensitive to noise.
+- *ERA (time domain, state space)*: eigensystem realization from the impulse responses. Strong for weakly
+  excited and close modes in noise.
+- *Subspace (frequency domain)*: a state-space model directly from the FRFs. Similar to ERA, but works with
+  any frequency spacing.
+- A pole is *stable* (green circle) if its frequency and damping changed by less than the limits under
+  /Stable if/ since the next lower order, and *frequency stable* (triangle) if only the frequency did.
+- *Shapes*: complex modes or real (normal) modes. The residuals represent the modes below (/low/) and
+  above (/high/) the band.
+- *FRF type* tells acceleration, velocity and displacement apart; /Auto/ reads it from the units.
+
+** Saved files (modal fitting)
+#+ATTR_LATEX: :environment tabularx :width \textwidth :align l|X
+| File          | Content                                                                                      |
+|---------------+----------------------------------------------------------------------------------------------|
+| =<name>.json= | everything: source, settings, frequencies, damping, orders, MPC and complex shapes            |
+| =<name>.csv=  | one row per mode and point                                                                   |
+| =<name>.uff=  | mode shapes as dataset 55 (motion responses, global X/Y/Z per node)                          |
+
+If =<name>.uff= already holds measured FRFs, it is kept and the shapes go to =<name>_modes.uff=. The
+JSON files of pymodalshaker can be opened here too.
+
+With a response at the node and axis of a hammer position (*drive point*), the shapes are mass-normalised in
+SI units (1/√kg). Without one the largest component is 1, and the tab says so.
+
+*Roving hammer.* With more references than responses, for example 3 fixed accelerometers and 10 hammer
+positions, the shapes cover the hammer positions (by reciprocity), plus sensors at points that were not
+hit. All drive points together give the scaling. Put one accelerometer at a node you also hit.
+
+*Messages about the drive point.* /Opposite signs/: the measured signs contradict the labels, usually because
+the hammer pushed towards the negative axis but is labelled positive (or the reverse). The sign is corrected
+for the scaling; correct the direction under /Labels…/ (or the hammer direction on the Measurement tab for
+later points) to remove the message. /Phase more than 45° off/: the mass normalisation of these modes is
+uncertain; look for noise, a mode that hardly moves at the drive point, or a wrong /FRF type/.
+
+For further post-processing, the saved UFF files can also be used in the
+[[https://github.com/Nidish96/SDynPy-WorkBench/tree/main][SDynPy WorkBench]].
+
+* Mode Shapes and SEREP
+#+CAPTION: Mode Shapes: FE file and sensors (top left), test modes and FE modes of the basis (bottom left), measured motion over the expanded shape (centre), MAC between expanded shapes and FE modes (right). The FE model here is a demonstration plate.
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/23_mode_shapes.png]]
+
+The tab uses the modes picked on the Modal Fitting tab and follows every change there. /More → Open saved modes…/
+takes a saved modal model (=.json=) instead. In a roving-hammer test the test nodes are the hammer
+positions (plus sensors at nodes that were not hit).
+
+** FE model
+/Open FE result…/ reads a MED file (=.rmed=, =.med=) of Code_Aster / Salome-Meca: mesh, node and element groups,
+and the displacement field with one step per mode. For a 3-D solid mesh the program asks whether to
+import only the surface results; that is enough for the shapes and the expansion. If mesh and modes are in two files, open
+the mesh and then use /More → Add FE modes from another file…/. Without an FE model the tab still
+shows the test shapes on the nodes you type.
+
+** Sensors
+- *Place on the mesh*: /Click on model/, then click the nodes in the order of the test; a click on a sensor takes
+  it off. Drag a sensor over the mesh to move it. /Add/ places all nodes of a group, or typed FE node numbers. Typed coordinates move a sensor to the
+  nearest node.
+- *Numbers*: groups come in the order of the FE numbers, which is rarely that of the test. Select node 1 and use
+  /Order → Around Z/ (or X, Y), and /Reverse/ if the test went the other way round. /Order → By clicking on the model/
+  numbers the sensors as you click them. Drag a row, or use ▲ and ▼, to move a sensor to another number; the numbers
+  in between move on. Typing a number that is taken swaps the two sensors. Lines are given by node numbers, so they
+  connect the new places afterwards. /Close gaps/ numbers without gaps; the lines follow.
+- *Select and delete*: click the sensor on the model or its row (Ctrl or Shift for several), then press Delete. The
+  right mouse button on either opens a menu. A node that the measured modes need stays in the list without a place.
+  Ctrl+Z takes back any change of the sensors and lines, Ctrl+Shift+Z repeats it.
+- *Local axes*: with /Normal = X/ the outward surface normal is the local X axis of the sensor. A channel labelled
+  1+X then measured along the normal of node 1, 1-X against it. The local Z is the direction in the surface closest
+  to the global Z, and Y completes the right-handed system. (With /Normal = Z/ the local Y is closest to the global
+  Y.) /Global axes/ and /Custom…/ do not need a surface.
+- *Outward*: away from the material for solids, away from the centre of the part for shells. /Flip/ turns single
+  normals; /More → Shell normals as in the mesh/ uses the orientation of the elements.
+- *Tracelines*: switch on /Draw/ next to /Lines/ and click the test nodes one after the other. Click the last node
+  again, right-click or press Esc to end a line; clicking its first node closes the loop. Backspace takes the last
+  node back, and drawing over an existing line removes it. The lines are also written as text (1-2-3-1, 5-6), which
+  you can edit. /Loop/ connects all nodes in the order of their numbers. The lines move with every shape and are
+  saved with the geometry.
+- *Inputs*: where the hammer acts, as test node and local axis (1-X) or global direction (5(0, 0, -1)), with
+  commas between several. Or switch on /Click/, click a node and choose the direction. The blue arrow shows the force.
+  If the field is empty, up to three references of the measurement are shown.
+- *Lists*: /More → Save node list…/ and /Load node list…/ keep sensors, local axes and inputs as CSV
+  (see [[*Node lists]]).
+- *Without an FE model*: type the coordinates or paste rows with node, x, y, z. /Lines/ and /Faces/ connect the
+  nodes; faces also give the outward normals.
+
+The display /Geometry/ shows the local axes: X red, Y green, Z blue. Check them before you interpret shapes.
+
+** Expansion
+SEREP (System Equivalent Reduction Expansion Process) describes each measured shape by a few FE modes. With the FE
+modes at the measured directions \(\Phi_a\) and on all nodes \(\Phi_n\):
+\[ q = \Phi_a^{+}\,\phi_{\mathrm{test}}, \qquad \phi_{\mathrm{exp}} = \Phi_n\,q . \]
+- Tick the FE modes of the basis or type them (7-10, 14). Use clearly fewer modes than measured directions: with
+  equal numbers the sensors are always matched exactly, and with more the result is not unique.
+- *Match* is the MAC between the measured and the expanded shape at the sensors. A low value means that the basis
+  does not contain this mode, or that numbers or directions of sensors are wrong.
+- *MAC* compares the expanded shapes with all FE modes. Only the modes of the basis can have large values, so read
+  it together with the match. /Test – FE, at the sensors/ does not depend on the basis.
+- Closely spaced FE modes, such as the pairs of a round part, share the MAC between them.
+- FE modes the sensors cannot see (for example torsion modes when all points lie on one line) make
+  the basis ill-conditioned; the tab warns about them. Leave them out of the basis.
+
+** Display and saving
+/Overlay/ shows the expanded shape with the measured motion (orange) and the expansion in the same directions
+(blue): the closer the two, the better. Drag to rotate, Shift + drag to move, use the wheel to zoom.
+/Save/ writes the expanded or the test shapes with their mesh as =.vtu= (ParaView) or =.uff= (datasets 15, 82
+and 55, global directions). For the expanded shapes of a 3-D solid the program asks whether to save them on the full
+model or only on the surface. The full model has all nodes, and in =.vtu= files the volume elements. If only the surface was
+imported, the FE file is read again for this, so it must still be in its place. /More → Save geometry…/ keeps the sensors, lines, basis and the path of the FE file.
+
+The 3-D view needs OpenGL 2 or newer. Without it (for example over some remote desktops) the tab
+still calculates the expansion and the MAC, and saves.
+
+* Sensor placement
+#+CAPTION: Sensor placement: model, modes, settings and sensors (left), estimated places on the benefit map (centre), AutoMAC and the effect of the number of sensors (right). Demonstration plate model.
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/24_sensor_placement.png]]
+
+/Tools → Sensor placement wizard…/ opens tab 0. From the mode shapes of an FE model it estimates
+where few sensors (and, for a roving-hammer test, few hammer positions, by reciprocity) can measure
+all modes and tell them apart. Use it before the test. The FE model is shared with the Mode Shapes
+tab: a file opened in one tab is there in the other. Closing tab 0 keeps the sensors until the
+program ends or another model is opened.
+
+** Settings
+- /Modes to measure/: tick them, or type for example =7-10, 14=. Default: the first ten elastic modes.
+- /Sensors/: the total number. To tell all modes apart it takes at least as many measured directions as
+  modes; with fewer the program warns and gives the best places for what is there. 1.5 times as many is a good start.
+- /Measure/: the direction of the sensors. /Best of X, Y, Z/ chooses one global axis for every place.
+- /Place on/: the whole surface, or a node or element group of the FE model.
+- /Distance/: the smallest distance between two sensors, in percent of the model size.
+
+** Methods
+- /Effective independence/ (Kammer 1991) removes the candidate that contributes least to the independence of the modes,
+  again and again, until the wanted number is left. The usual choice.
+- /EfI, weighted by response/ also takes the average driving-point residue \(\sum\phi^2/\omega\) into account, so it
+  avoids places that hardly move.
+- /QR decomposition/ (Schedlinski and Link 1996) picks the largest independent places one after the other.
+- /MinMAC/ (Carne and Dohrmann 1995) adds the place that gives the smallest off-diagonal AutoMAC.
+
+None of them guarantees the best possible set, and they know only the FE model: accessibility, sensor mass and cables are
+up to you.
+
+** Quality
+/What am I looking at?/ explains the plots in a few lines. The AutoMAC compares the modes with each other at the sensors only. A large value off the diagonal means that the test
+cannot tell these two modes apart. The lower plot shows the largest of these values for other numbers of sensors; click on it to
+choose a number. /Good/ means at most 0.1 with a condition number below 5, /Usable/ at most 0.25 and below 20. These limits are rules
+of thumb. The /Benefit map/ colours the surface by what one more sensor would add there.
+
+** Adjusting
+- Drag a sensor over the model to move it. /Add by click/ adds sensors. Node and direction can also be changed in the table.
+- The order of the rows is the numbering. Drag rows, use ▲ and ▼, or /Order/ (by clicking on the model, around or along an
+  axis, reverse). Selecting, deleting and undo work as in the Mode Shapes tab.
+- /Weight/ in the table tells how much depends on a sensor: near 1, the modes cannot be told apart without it.
+- /Keep/: the next estimate does not change this sensor. It is ticked when you add or change a sensor yourself.
+- /Not here/ deletes the selected sensors and excludes the places around them from the next estimate.
+- /Use in tab 6/ makes the sensors the test nodes 1, 2, … of the Mode Shapes tab. A sensor along the surface normal
+  has its local X axis there.
+
+** Inputs
+The page /Inputs/ holds the hammer positions (for a fixed-hammer test, or the drive point of a
+roving test). /Add by click/ and choose the direction of the force: along the surface normal
+(-Normal pushes into the part), a global axis or any vector. Drag an input to move it.
+- The column /Input/ of the mode table shows how much a mode moves at the best input along the force, in percent of its
+  largest motion. Below 10 % the mode is hardly excited; the input is then close to a node line of this mode.
+- The /Input map/ colours the surface by the weakest mode: yellow places excite all modes to measure. With an input
+  selected, it shows the best places for this one.
+- /Sensor at input/ puts a sensor there that measures along the force. Such a drive point is needed to scale the mode
+  shapes to unit modal mass.
+The inputs do not change the estimated sensor locations.
+
+** Node lists
+/Save list…/ writes the sensors and inputs as CSV, one row per measured direction: type, number, FE node, coordinates
+and global direction. /Load list…/ (or dropping the file) reads it again, in this tab or in the Mode Shapes tab. Other
+files work too: only FE node numbers, or the columns node, x, y, z, with or without a header line. If a node number
+does not fit the coordinates, the nearest node is used. A loaded list replaces the present one; Ctrl+Z brings that
+back. Loaded sensors are ticked at /Keep/.
+
 * Saved files
 Each saved point goes to its own folder:
 #+begin_example
@@ -748,9 +1028,15 @@ QT_QPA_PLATFORM=offscreen python tests/gui_autoadvance.py
 QT_QPA_PLATFORM=offscreen python tests/gui_probe_pulse.py
 # hammer channel alone: time data only, with trigger pulses
 QT_QPA_PLATFORM=offscreen python tests/gui_time_only.py
+# modal fitting of a simulated roving test, SEREP and sensor placement on a beam model
+python tests/test_modal.py
+# the Modal Fitting, Mode Shapes and Sensor Placement tabs
+QT_QPA_PLATFORM=offscreen python tests/gui_modal.py
 #+end_src
 The tests use their own settings, so they never change your saved setup. The screenshots in this
-manual are made by =tools/make_screenshots.py= from a simulated session.
+manual are made by =tools/make_screenshots.py= from a simulated session; those of the modal tabs by
+=tools/make_modal_screenshots.py=, which needs OpenGL for the 3-D views (under Linux without a
+screen, run it with =xvfb-run=).
 
 To build this manual as a PDF: open it in Emacs and press =C-c C-e l p=, or run
 =docs/export_pdf.sh=. It uses XeLaTeX and the DejaVu fonts (both part of common Linux and TeX Live installations).

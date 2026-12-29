@@ -448,7 +448,8 @@ class SimBackend:
         sig = self._signal
         fs = self.cfg.acq.fs
         self.fs, self.n = fs, int(chunk)
-        self.fn = np.array([0.012, 0.034, 0.068]) * fs          # 123, 348, 696 Hz at 10.24 kHz
+        self.fn = np.array([0.012, 0.034, 0.068]) * fs          # 123, 348, 696 Hz at 10.24 kHz (analogue)
+        # the bilinear transform below moves them to fs/π·atan(π·fn/fs): 122.8, 346.9, 686.0 Hz
         self.zeta = np.array([0.015, 0.012, 0.010])
         self.modes = []
         for fn, z in zip(self.fn, self.zeta):
@@ -457,10 +458,13 @@ class SimBackend:
         self.ref_i = self.cfg.reference_index()
         hammer_node = (self.cfg.save.point_node if self.cfg.save.roving or self.ref_i < 0
                        else self.channels[self.ref_i].node)
+        self.hammer_dir = (self.cfg.save.point_dir if self.cfg.save.roving or self.ref_i < 0
+                           else self.channels[self.ref_i].direction)
         self.set_point(hammer_node)
         self.zi = [[np.zeros(2) for _ in self.modes] for _ in self.channels]
         self._next_auto = int(self.fs * self.rng.uniform(*self.interval) + 1.0 * self.fs)
-        notes = [f"SIMULATION: modes at {', '.join(f'{f:.1f}' for f in self.fn)} Hz "
+        fd = fs / np.pi * np.arctan(np.pi * self.fn / fs)       # as simulated (bilinear transform)
+        notes = [f"SIMULATION: modes at {', '.join(f'{f:.1f}' for f in fd)} Hz "
                  f"(ζ = {', '.join(f'{100 * z:.1f}' for z in self.zeta)} %), hammer at node {hammer_node}"
                  + ("; random hits every 1.6–3.2 s" if self.auto_hits else "; hits only on request")]
         if self.trig is not None:
@@ -472,14 +476,20 @@ class SimBackend:
         return fs, notes
 
     def set_point(self, hammer_node: int):
-        """Mode-shape gains for the hammer at `hammer_node` (beam-like shapes over nodes 0…9)."""
+        """Mode-shape gains for the hammer at `hammer_node` (beam-like shapes over nodes 0…9, motion
+        along Z). The signs follow the directions: a hammer hitting along −Z on a +Z accelerometer at
+        the same node gives a negative drive-point FRF, as on a real structure."""
         shape = lambda r, node: np.sin((r + 1) * np.pi * ((int(node) % 10) + 0.5) / 10.5)
+        sgn = lambda d: -1.0 if str(d).startswith("-") else 1.0
+        h_sign = sgn(getattr(self, "hammer_dir", "+Z"))
         gain = np.zeros((len(self.channels), len(self.modes)))
         for i, c in enumerate(self.channels):
             if i == self.ref_i or c.sensor_type == "Voltage":
                 continue
             for r in range(len(self.modes)):
                 g = shape(r, c.node) * shape(r, hammer_node) / 2.0            # modal mass 2 kg
+                if c.sensor_type.startswith("Accel"):
+                    g *= h_sign * sgn(c.direction)
                 if c.units == "g":
                     g /= 9.80665
                 elif c.sensor_type.startswith("Strain"):
