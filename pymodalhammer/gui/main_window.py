@@ -20,10 +20,10 @@ import os
 import time
 import traceback
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QLabel, QMainWindow, QMessageBox, QScrollArea,
-                               QSizePolicy, QTabBar, QTabWidget, QToolButton)
+from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QAction, QKeySequence, QPalette
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QLabel, QMainWindow, QMessageBox,
+                               QScrollArea, QTabBar, QTabWidget, QToolButton)
 
 from ..backends import discover_devices, make_backend
 from ..config import DONE_ACTIONS, AppConfig, default_config
@@ -37,6 +37,8 @@ from .modal_fit import ModalFitTab
 from .placement_tab import PlacementTab
 from .shapes_tab import ModeShapesTab
 from .viewer import ViewerTab
+from . import theme
+from .colors import C
 
 
 class HammerWorker(QObject):
@@ -108,6 +110,9 @@ class PageScroll(QScrollArea):
         self.setWidget(page)
         self.setWidgetResizable(False)
         self.setFrameShape(QFrame.NoFrame)
+        # setWidget() makes the page paint the window colour: let the lighter tab page show through
+        page.setAutoFillBackground(False)
+        self.viewport().setAutoFillBackground(False)
         page.installEventFilter(self)
 
     def _fit(self):
@@ -133,6 +138,9 @@ class MainWindow(QMainWindow):
         self.resize(1450, 900)
         self.settings = QSettings("pymodalhammer", os.environ.get("PYMODALHAMMER_SETTINGS", "pymodalhammer"))
         self.current_file = ""
+        self.hw_message = ""
+        # theme first, so every widget and plot is created in its colours (no re-colouring needed)
+        theme.apply(QApplication.instance(), str(self.settings.value("theme", "") or theme.system_theme()))
 
         self.chan = ChannelTable()
         self.acq = AcquisitionSetup()
@@ -158,9 +166,15 @@ class MainWindow(QMainWindow):
         self._viewer_pending = None
         self.tabs.currentChanged.connect(self._tab_changed)
         self.mode_label = QLabel()
-        self.mode_label.setMinimumWidth(10)
-        self.mode_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.statusBar().addPermanentWidget(self.mode_label, 1)
+        self.statusBar().addPermanentWidget(self.mode_label)
+        self.theme_btn = QToolButton()
+        self.theme_btn.setAutoRaise(True)
+        fh = self.fontMetrics().height()               # keep the status bar as tall as before
+        self.theme_btn.setIconSize(QSize(fh - 2, fh - 2))
+        self.theme_btn.setMaximumHeight(fh + 2)
+        self.theme_btn.setFocusPolicy(Qt.NoFocus)
+        self.theme_btn.clicked.connect(self.toggle_theme)
+        self.statusBar().addPermanentWidget(self.theme_btn)
         self._cap_combo_widths()
 
         m = self.menuBar().addMenu("&File")
@@ -181,6 +195,15 @@ class MainWindow(QMainWindow):
         h.addAction(self.act_sim_auto)
         t = self.menuBar().addMenu("&Tools")
         self._act(t, "Sensor &placement wizard…", self.open_placement)
+        v = self.menuBar().addMenu("&View")
+        self.act_dark = QAction("&Dark mode", self, checkable=True)
+        self.act_dark.setShortcut("Ctrl+Shift+D")
+        self.act_dark.triggered.connect(self.toggle_theme)
+        v.addAction(self.act_dark)
+        self._sync_theme_controls()
+        hm = self.menuBar().addMenu("&Help")
+        self._act(hm, "&About pymodalhammer", self._about)
+        self._always_on = (v.menuAction(), hm.menuAction())    # usable during an acquisition, too
 
         # ---------------- wiring
         self.chan.changed.connect(self._update_channel_names)
@@ -227,6 +250,41 @@ class MainWindow(QMainWindow):
             folder, parent = self._viewer_pending
             self._viewer_pending = None
             self.viewer.open_folder(folder, parent=parent)
+
+    # ------------------------------------------------------------------ theme
+    def toggle_theme(self, *_):
+        """Switch between the light and the dark theme (View → Dark mode, Ctrl+Shift+D, or the
+        button in the status bar). Everything is re-coloured in place, also during a measurement."""
+        new = theme.toggle(QApplication.instance())
+        self.settings.setValue("theme", new)
+        self._sync_theme_controls()
+
+    def _sync_theme_controls(self):
+        dark = theme.current() == "dark"
+        self.act_dark.setChecked(dark)
+        # shows the theme a click switches to
+        self.theme_btn.setIcon(theme.icon("light" if dark else "dark",
+                                          QApplication.palette().color(QPalette.WindowText)))
+        self.theme_btn.setToolTip(f"Switch to {'light' if dark else 'dark'} mode (Ctrl+Shift+D)")
+
+    # ------------------------------------------------------------------ help
+    def _about(self):
+        from .. import __url__, __version__
+        QMessageBox.about(
+            self, "About pymodalhammer",
+            f"<h3>pymodalhammer {__version__} (beta)</h3>"
+            "<p>Impact-hammer modal testing with NI-DAQmx: hit detection and checks, FRF averaging, modal "
+            "fitting, SEREP expansion and sensor placement.</p>"
+            "<p>Copyright © 2026 The pymodalhammer authors.</p>"
+            "<p>This program is free software: you can redistribute it and/or modify it under the terms of "
+            "the GNU General Public License as published by the Free Software Foundation, either version 3 "
+            "of the License, or (at your option) any later version.</p>"
+            "<p>This program is distributed in the hope that it will be useful, but <b>WITHOUT ANY "
+            "WARRANTY</b>; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR "
+            "PURPOSE. See the GNU General Public License "
+            "(<a href='https://www.gnu.org/licenses/gpl-3.0.html'>gnu.org/licenses/gpl-3.0</a>) for details.</p>"
+            "<p>Developed with the help of AI; results come with no guarantee of correctness.</p>"
+            f"<p><a href='{__url__}'>{__url__}</a></p>")
 
     # ------------------------------------------------------------------ sensor placement
     def open_placement(self):
@@ -284,8 +342,10 @@ class MainWindow(QMainWindow):
 
     def _update_mode_label(self, *_):
         sim = self.act_sim.isChecked()
-        self.mode_label.setText("<b style='color:#d35400'>SIMULATION MODE</b> — no hardware is used" if sim else
-                                f"<b style='color:#1e8449'>HARDWARE</b> — {self.hw_message}")
+        msg = self.hw_message if len(self.hw_message) <= 70 else self.hw_message[:69] + "…"
+        self.mode_label.setText(f"<b style='color:{C.orange}'>SIMULATION MODE</b> — no hardware is used" if sim else
+                                f"<b style='color:{C.ok}'>HARDWARE</b> — {msg}")
+        self.mode_label.setToolTip("" if sim else self.hw_message)
         self.meas.btn_sim.setVisible(sim)
 
     # ------------------------------------------------------------------ config
@@ -293,6 +353,7 @@ class MainWindow(QMainWindow):
         en = [c for c in self.chan.get_channels() if c.enabled]
         ref = next((c.name for c in en if c.is_reference), "")
         self.acq.set_channel_names([(c.name, c.units, c.max_range) for c in en], ref)
+        self.meas.set_time_only(len(en) == 1)
 
     def gather_config(self) -> AppConfig:
         return AppConfig(channels=self.chan.get_channels(), acq=self.acq.get_config(), trigger=self.acq.get_trigger(),
@@ -694,7 +755,7 @@ class MainWindow(QMainWindow):
             self.meas._pmode_changed()
             self.meas.set_running(False)
         for a in self.menuBar().actions():
-            a.setEnabled(on)
+            a.setEnabled(on or a in self._always_on)
 
     def closeEvent(self, ev):
         if self.worker is not None:

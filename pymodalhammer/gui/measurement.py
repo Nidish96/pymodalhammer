@@ -20,24 +20,25 @@ from typing import List, Optional
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QBrush, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
                                QProgressBar, QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..config import DIRECTIONS, POINT_MODES, ChannelConfig, SaveConfig
-from ..processing import (ACCEPTED, FLAGGED, PENDING, REJECTED, STATUS_COLORS, Hit, PointSession,
+from ..processing import (ACCEPTED, FLAGGED, PENDING, REJECTED, Hit, PointSession,
                           force_rolloff)
-from .plots import COLOR_A, COLOR_B, EST_COLORS, DualAxisPlot, FRFStack, export_dialog
+from .colors import C, solid_button
+from .plots import DualAxisPlot, FRFStack, export_dialog, status_color
 
 OVERLAYS = ["All hits (averaged ones in colour)", "Averaged hits only", "Selected / last hit only"]
 HIT_COLS = ["#", "Seg.", "Time (s)", "Hammer peak", "Status", "Checks / notes"]
 MAX_OVERLAY = 60
 
 
-def _faint(rgb, alpha=70):
-    return pg.mkPen(QColor(*rgb, alpha), width=1)
+def _faint(h: Hit, alpha=70):
+    return pg.mkPen(status_color(h.status, alpha, h.included), width=1)
 
 
 class MeasurementTab(QWidget):
@@ -53,6 +54,7 @@ class MeasurementTab(QWidget):
         self.session: Optional[PointSession] = None
         self.channels: List[ChannelConfig] = []
         self._running = False
+        self._time_only = False
 
         # ---------------- save options
         self.folder = QLineEdit()
@@ -135,18 +137,15 @@ class MeasurementTab(QWidget):
         # ---------------- run controls
         self.btn_start = QPushButton("▶  Start")
         self.btn_start.setMinimumHeight(40)
-        self.btn_start.setStyleSheet("QPushButton { background:#1e8449; color:white; font-weight:bold; "
-                                     "border-radius:4px; padding:0 18px } QPushButton:disabled { background:#95a5a6 }")
+        self.btn_start.setStyleSheet(solid_button("go"))
         self.btn_stop = QPushButton("■  Stop")
         self.btn_stop.setMinimumHeight(40)
         self.btn_stop.setEnabled(False)
-        self.btn_stop.setStyleSheet("QPushButton { background:#c0392b; color:white; font-weight:bold; "
-                                    "border-radius:4px; padding:0 18px } QPushButton:disabled { background:#95a5a6 }")
+        self.btn_stop.setStyleSheet(solid_button("stop"))
         self.btn_save = QPushButton("💾  Save point")
         self.btn_save.setMinimumHeight(40)
         self.btn_save.setEnabled(False)
-        self.btn_save.setStyleSheet("QPushButton { background:#2b7bb9; color:white; font-weight:bold; "
-                                    "border-radius:4px; padding:0 18px } QPushButton:disabled { background:#95a5a6 }")
+        self.btn_save.setStyleSheet(solid_button("save"))
         self.btn_discard = QPushButton("✕ Discard point")
         self.btn_discard.setMinimumHeight(40)
         self.btn_discard.setEnabled(False)
@@ -168,7 +167,15 @@ class MeasurementTab(QWidget):
         self.btn_export = QPushButton("📷  Export plots…")
         self.btn_export.clicked.connect(lambda: export_dialog(self, self.right_tabs.currentWidget(),
                                                               "hammer_measurement.png"))
+        # what the next hits belong to, as on the suite badge of the shaker app
+        self.point_badge = QLabel()
+        self.point_badge.setAlignment(Qt.AlignCenter)
+        self.point_badge.setMinimumWidth(110)
+        self.point_badge.setToolTip("The measurement point the hits belong to (set in 'Measurement point' above)")
+        for sig in (self.pmode.currentIndexChanged, self.pnode.valueChanged, self.pdir.currentIndexChanged):
+            sig.connect(self._update_badge)
         run = QHBoxLayout()
+        run.addWidget(self.point_badge)
         for b in (self.btn_start, self.btn_stop, self.btn_save, self.btn_discard, self.btn_sim):
             run.addWidget(b)
         pv = QVBoxLayout()
@@ -180,14 +187,15 @@ class MeasurementTab(QWidget):
 
         # ---------------- review bar (pending hit)
         self.review = QFrame()
-        self.review.setStyleSheet("QFrame { background: rgba(243,156,18,60); border: 1px solid #f39c12; "
+        self.review.setObjectName("review")
+        self.review.setStyleSheet(f"QFrame#review {{ background: rgba(243,156,18,60); border: 1px solid {C.yellow}; "
                                   "border-radius: 4px }")
         self.review_txt = QLabel()
         self.review_txt.setWordWrap(True)
         self.btn_acc = QPushButton("✔ Accept  (A)")
         self.btn_rej = QPushButton("✘ Reject  (R)")
-        self.btn_acc.setStyleSheet("QPushButton { background:#27ae60; color:white; font-weight:bold; padding:6px 14px }")
-        self.btn_rej.setStyleSheet("QPushButton { background:#c0392b; color:white; font-weight:bold; padding:6px 14px }")
+        self.btn_acc.setStyleSheet(solid_button("go", "6px 14px"))
+        self.btn_rej.setStyleSheet(solid_button("stop", "6px 14px"))
         self.btn_acc.clicked.connect(lambda: self._decide(True))
         self.btn_rej.clicked.connect(lambda: self._decide(False))
         rl = QHBoxLayout(self.review)
@@ -222,7 +230,7 @@ class MeasurementTab(QWidget):
         self.live.setLabel("bottom", "Time", "s")
         self.live.setTitle("Live")
         self.live.setMinimumHeight(110)
-        self.lvl_line = pg.InfiniteLine(angle=0, pen=pg.mkPen("#c0392b", style=Qt.DashLine))
+        self.lvl_line = pg.InfiniteLine(angle=0, pen=pg.mkPen(C.red, style=Qt.DashLine))
         self.live.addItem(self.lvl_line)
         lw = QWidget()
         ll = QVBoxLayout(lw)
@@ -244,7 +252,7 @@ class MeasurementTab(QWidget):
 
         # ---------------- right: views
         self.resp = QComboBox()
-        self.resp.setStyleSheet(f"QComboBox {{ color: {COLOR_B} }}")
+        self.resp.setStyleSheet(f"QComboBox {{ color: {C.B} }}")
         self.overlay = QComboBox()
         self.overlay.addItems(OVERLAYS)
         self.zoom = QCheckBox("Zoom hammer on the impact")
@@ -277,8 +285,8 @@ class MeasurementTab(QWidget):
             p.getAxis("bottom").enableAutoSIPrefix(False)
             p.getAxis("left").enableAutoSIPrefix(False)        # keep 'g' as g, not 'mg' 
         self.p_rs.setXLink(self.p_fs)
-        self.f10 = pg.InfiniteLine(angle=90, pen=pg.mkPen("#27ae60", width=1.5), label="−10 dB",
-                                   labelOpts={"position": 0.9, "color": "#27ae60"})
+        self.f10 = pg.InfiniteLine(angle=90, pen=pg.mkPen(C.green, width=1.5), label="−10 dB",
+                                   labelOpts={"position": 0.9, "color": C.green})
         ssp = QSplitter(Qt.Vertical)
         ssp.addWidget(self.p_fs)
         ssp.addWidget(self.p_rs)
@@ -286,15 +294,15 @@ class MeasurementTab(QWidget):
         self.est_cb = {k: QCheckBox(k) for k in ("H1", "H2", "Hv")}
         for k, cb in self.est_cb.items():
             cb.setChecked(k == "H1")
-            cb.setStyleSheet(f"QCheckBox {{ color: {EST_COLORS[k]}; font-weight: bold }}")
+            cb.setStyleSheet(f"QCheckBox {{ color: {C.est[k]}; font-weight: bold }}")
             cb.toggled.connect(self._redraw_frf)
         self.single = QCheckBox("selected hit's own FRF (grey)")
         self.single.setChecked(True)
         self.single.toggled.connect(self._redraw_frf)
         self.navg = QLabel()
         self.frf = FRFStack()
-        self.c_single_m = self.frf.p_mag.plot(pen=pg.mkPen((90, 90, 90, 150), width=1))
-        self.c_single_p = self.frf.p_ph.plot(pen=pg.mkPen((90, 90, 90, 150), width=1))
+        self.c_single_m = self.frf.p_mag.plot(pen=pg.mkPen(C.gray, width=1))
+        self.c_single_p = self.frf.p_ph.plot(pen=pg.mkPen(C.gray, width=1))
         fw = QWidget()
         fl2 = QVBoxLayout(fw)
         fl2.setContentsMargins(0, 0, 0, 0)
@@ -353,6 +361,20 @@ class MeasurementTab(QWidget):
         for w in (self.pnode, self.pdir, self.pinc, self.pstep, self.pnode_l):
             w.setEnabled(rov)
 
+    def _update_badge(self, *_):
+        rov = self.pmode.currentIndex() == 0
+        head = f"Node {self.pnode.value()} {self.pdir.currentText()}" if rov else "Fixed hammer"
+        sub = "time data only" if self._time_only else ("roving hammer" if rov else "nodes: channel table")
+        col = C.teal if self._time_only else (C.blue if rov else C.purple)
+        self.point_badge.setText(f"<b>{head}</b><br><span style='font-size:small'>{sub}</span>")
+        self.point_badge.setStyleSheet(f"QLabel {{ border: 2px solid {col}; border-radius: 4px; padding: 3px 8px; }}")
+
+    def set_time_only(self, on: bool):
+        """The setup has only the hammer channel (shown on the badge before the first hit)."""
+        if on != self._time_only:
+            self._time_only = on
+            self._update_badge()
+
     def set_save(self, s: SaveConfig):
         self.folder.setText(s.folder)
         self.basename.setText(s.basename)
@@ -373,6 +395,7 @@ class MeasurementTab(QWidget):
         self.pinc.setChecked(s.auto_increment)
         self.pstep.setValue(s.increment)
         self._pmode_changed()
+        self._update_badge()
 
     def get_save(self) -> SaveConfig:
         return SaveConfig(folder=self.folder.text().strip(), basename=self.basename.text().strip() or "impact_test",
@@ -544,7 +567,7 @@ class MeasurementTab(QWidget):
         self.progress.setValue(min(n, self.progress.maximum()))
         summ = s.summary()
         self.hit_sum.setText(f"{len(s.hits)} hit(s): " + ", ".join(
-            f"<span style='color:rgb{STATUS_COLORS[k]}'>{v} {k}</span>" for k, v in summ.items()))
+            f"<span style='color:{C.status(k)}'>{v} {k}</span>" for k, v in summ.items()))
         self._update_buttons()
         self._redraw()
         self.changed_session.emit()
@@ -561,7 +584,7 @@ class MeasurementTab(QWidget):
         c = self.channels[ref]
         notes = h.reason or "; ".join(ch.message for ch in h.checks if ch.ok and ch.name == "Double hit")
         vals = [str(h.number), str(h.segment), f"{h.time_s:.2f}", f"{h.peaks[ref]:.4g} {c.units}", h.status, notes]
-        col = QColor(*STATUS_COLORS.get(h.status, (127, 127, 127)), 60)
+        col = status_color(h.status, 60)
         for k, v in enumerate(vals):
             it = self.table.item(i, k)
             it.setText(v)
@@ -605,23 +628,22 @@ class MeasurementTab(QWidget):
             t = (np.arange(n) - pre) / fs
             for i in over:
                 h = s.hits[i]
-                col = STATUS_COLORS.get(h.status, (127, 127, 127)) if h.included else (150, 150, 150)
-                self.p_f.plot(t, h.data[ref], pen=_faint(col))
+                self.p_f.plot(t, h.data[ref], pen=_faint(h))
                 if j is not None:
-                    self.p_r.plot(t, h.data[j], pen=_faint(col))
+                    self.p_r.plot(t, h.data[j], pen=_faint(h))
             fmax = max([np.max(np.abs(s.hits[i].data[ref])) for i in cur] + [1e-30])
             for i in cur:
                 h = s.hits[i]
-                self.p_f.plot(t, h.data[ref], pen=pg.mkPen(COLOR_A, width=2))
+                self.p_f.plot(t, h.data[ref], pen=pg.mkPen(C.A, width=2))
                 if j is not None:
-                    self.p_r.plot(t, h.data[j], pen=pg.mkPen(COLOR_B, width=1.5))
-            self.p_f.plot(t, s.win.w_force_only * fmax, pen=pg.mkPen("#1e8449", width=1.5, style=Qt.DashLine))
+                    self.p_r.plot(t, h.data[j], pen=pg.mkPen(C.B, width=1.5))
+            self.p_f.plot(t, s.win.w_force_only * fmax, pen=pg.mkPen(C.ok, width=1.5, style=Qt.DashLine))
             self.p_f.addItem(pg.InfiniteLine(pos=getattr(self, "_trig_level", 0), angle=0,
-                                             pen=pg.mkPen("#c0392b", style=Qt.DotLine)))
+                                             pen=pg.mkPen(C.red, style=Qt.DotLine)))
             if j is not None and cur:
                 rmax = max(np.max(np.abs(s.hits[i].data[j])) for i in cur)
                 for sg in (1, -1):
-                    self.p_r.plot(t, sg * s.win.w_exp * rmax, pen=pg.mkPen("#8e44ad", width=1.5, style=Qt.DashLine))
+                    self.p_r.plot(t, sg * s.win.w_exp * rmax, pen=pg.mkPen(C.purple, width=1.5, style=Qt.DashLine))
             self.p_f.setLabel("left", cf.name, cf.units)
             if cr:
                 self.p_r.setLabel("left", cr.name, cr.units)
@@ -644,31 +666,32 @@ class MeasurementTab(QWidget):
 
             for i in over:
                 h = s.hits[i]
-                col = STATUS_COLORS.get(h.status, (127, 127, 127)) if h.included else (150, 150, 150)
-                self.p_fs.plot(f, fdb(h), pen=_faint(col))
+                self.p_fs.plot(f, fdb(h), pen=_faint(h))
                 if j is not None:
-                    self.p_rs.plot(f, np.abs(h.spectra[j, 1:]) + 1e-30, pen=_faint(col))
+                    self.p_rs.plot(f, np.abs(h.spectra[j, 1:]) + 1e-30, pen=_faint(h))
             for i in cur:
                 h = s.hits[i]
-                self.p_fs.plot(f, fdb(h), pen=pg.mkPen(COLOR_A, width=2))
+                self.p_fs.plot(f, fdb(h), pen=pg.mkPen(C.A, width=2))
                 if j is not None:
-                    self.p_rs.plot(f, np.abs(h.spectra[j, 1:]) + 1e-30, pen=pg.mkPen(COLOR_B, width=1.5))
+                    self.p_rs.plot(f, np.abs(h.spectra[j, 1:]) + 1e-30, pen=pg.mkPen(C.B, width=1.5))
             res = s.result()
             if res is not None:
                 k = max(1, int(0.02 * res.Gxx.size))
                 avg = 10 * np.log10(res.Gxx / (np.max(res.Gxx[1:k + 1]) + 1e-300) + 1e-300)
-                self.p_fs.plot(f, avg[1:], pen=pg.mkPen("k", width=2), name="average")
+                self.p_fs.plot(f, avg[1:], pen=pg.mkPen(C.plot_fg, width=2.5), name="average")
                 f10 = force_rolloff(res.freqs, np.sqrt(res.Gxx), -10)
                 self.f10.setPos(f10)
+                self.f10.setPen(pg.mkPen(C.green, width=1.5))   # it was off the plot during a theme switch
+                self.f10.label.setColor(C.green)
                 self.p_fs.addItem(self.f10)
                 if j is not None:
                     jj = res.resp_i.index(j)
-                    self.p_rs.plot(f, np.sqrt(res.Gyy[jj, 1:]) + 1e-30, pen=pg.mkPen("k", width=2))
+                    self.p_rs.plot(f, np.sqrt(res.Gyy[jj, 1:]) + 1e-30, pen=pg.mkPen(C.plot_fg, width=2.5))
             for db in (-10, -20):
-                self.p_fs.addItem(pg.InfiniteLine(pos=db, angle=0, pen=pg.mkPen("#7f8c8d", style=Qt.DashLine)))
+                self.p_fs.addItem(pg.InfiniteLine(pos=db, angle=0, pen=pg.mkPen(C.gray, style=Qt.DashLine)))
             self.p_fs.setYRange(-50, 5)
-            self.p_fs.setTitle("Hammer force spectrum, windowed (faint: hits, bold blue: selected, black: average)")
-            self.p_rs.setTitle("Response |Y(f)| (black: RMS average of the averaged hits)")
+            self.p_fs.setTitle("Hammer force spectrum, windowed (faint: hits, blue: selected, thick: average)")
+            self.p_rs.setTitle("Response |Y(f)| (thick: RMS average of the averaged hits)")
             if cr:
                 self.p_rs.setLabel("left", f"|{cr.name}|", f"{cr.units}·s")
         else:

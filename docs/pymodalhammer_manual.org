@@ -66,6 +66,7 @@ FRFs, TDMS for time data) that open in modal-analysis software, DIAdem, LabVIEW 
   before the test.
 - *Time data only*: with just the hammer channel enabled (no responses), the hits are recorded and
   saved as time data, with the same trigger, checks and external trigger output, but without FRFs.
+- *Light and dark mode*, switched at any time, also during a measurement.
 - *Simulation mode*: a simulated hammer and structure, so everything can be tried without hardware.
 
 ** Status of this version
@@ -157,6 +158,18 @@ The work is organised in tabs, used from left to right:
   restored automatically when the program starts.
 - *Hardware*: /Refresh NI devices/ (F5), /Simulation mode/, /Simulator: random hits/.
 - *Tools*: /Sensor placement wizard…/ opens tab 0.
+- *View*: /Dark mode/ (Ctrl+Shift+D).
+- *Help*: /About pymodalhammer/: version, licence and web address.
+
+*Light and dark mode*: switch with /View → Dark mode/ or the sun/moon button at the right end of the
+status bar. Everything switches at once, plots included, also during a measurement, and nothing on
+screen is lost (data, zoom, selections). The first start follows the desktop's colour scheme
+(Qt ≥ 6.5); after that your choice is remembered. Exported plot images look like the screen, so
+switch to light mode first if you want figures with a white background.
+
+#+CAPTION: The Measurement tab in dark mode.
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/25_dark_mode.png]]
 
 While an acquisition runs, the settings that must not change are locked; they unlock when it stops.
 Every tab scrolls if the screen is smaller than its content, so the window can always be maximised.
@@ -494,7 +507,7 @@ averaged hits only, or only the selected / latest hit), and *Zoom hammer on the 
 #+ATTR_LATEX: :width \textwidth :placement [H]
 [[file:screenshots/10_measurement_time.png]]
 
-#+CAPTION: Spectra: the hammer force spectrum in dB (−10 dB frequency marked) and the response spectrum, per hit and averaged (black).
+#+CAPTION: Spectra: the hammer force spectrum in dB (−10 dB frequency marked) and the response spectrum, per hit and averaged (thick line).
 #+ATTR_LATEX: :width \textwidth :placement [H]
 [[file:screenshots/11_measurement_spectra.png]]
 
@@ -1032,6 +1045,8 @@ QT_QPA_PLATFORM=offscreen python tests/gui_time_only.py
 python tests/test_modal.py
 # the Modal Fitting, Mode Shapes and Sensor Placement tabs
 QT_QPA_PLATFORM=offscreen python tests/gui_modal.py
+# light and dark mode, switched during a measurement
+QT_QPA_PLATFORM=offscreen python tests/gui_theme.py
 #+end_src
 The tests use their own settings, so they never change your saved setup. The screenshots in this
 manual are made by =tools/make_screenshots.py= from a simulated session; those of the modal tabs by

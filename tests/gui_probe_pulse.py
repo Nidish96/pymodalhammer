@@ -15,7 +15,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
 import pyqtgraph as pg
 app = QApplication(sys.argv); app.setStyle("Fusion")
-pg.setConfigOptions(antialias=True, background="w", foreground="k")
+pg.setConfigOptions(antialias=True)
 QSettings("pymodalhammer", "pymodalhammer-test").clear()
 for n in ("warning", "critical", "information"):
     setattr(QMessageBox, n, staticmethod(lambda *a, **k: print("DIALOG:", a[1:3]) or QMessageBox.Ok))

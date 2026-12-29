@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleS
 
 from ..config import (BRIDGE_TYPES, CUSTOM_TYPE, DIRECTIONS, SENSOR_TYPES, TYPE_DEFAULTS, UNITS_BY_TYPE,
                       ChannelConfig, sensitivity_units)
+from .colors import C as COLORS
 
 COLS = ["On", "Physical channel", "Name", "Node", "Dir", "Sensor type", "Sensitivity",
         "Sens. units", "Units", "Range ±", "IEPE (mA)", "Coupling", "Reference",
@@ -398,5 +399,5 @@ class ChannelTable(QWidget):
                     + (f"{len(en) - 1} response channel(s) → {len(en) - 1} FRFs" if len(en) > 1 else
                        "no response channels → <b>time data only</b> (hits recorded and saved, no FRFs)"))
         else:
-            txt += "<span style='color:#c0392b'><b>tick Reference on the hammer (exactly one enabled channel)</b></span>"
+            txt += f"<span style='color:{COLORS.red}'><b>tick Reference on the hammer (exactly one enabled channel)</b></span>"
         self.summary.setText(txt)

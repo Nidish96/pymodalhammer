@@ -27,6 +27,7 @@ from ..config import (ACCEPT_MODES, CHECK_ACTIONS, DONE_ACTIONS, FORCE_WINDOWS, 
                       RESP_WINDOWS, TRIGGER_MODE_TIPS, TRIGGER_MODES, TRIGGER_POLARITY, TRIGGER_SLOPES,
                       TRIGGER_SYNC, TRIGGER_TIMING, AcquisitionConfig, TriggerConfig, output_kind)
 from ..processing import Windows, added_damping
+from .colors import C
 from .probe_panel import ProbePanel
 
 COMMON_RATES = ["1024", "2048", "2560", "5120", "10240", "12800", "25600", "51200"]
@@ -308,21 +309,21 @@ class AcquisitionSetup(QWidget):
         self.p_rec.showGrid(x=True, y=True, alpha=0.3)
         self.p_rec.getAxis("bottom").enableAutoSIPrefix(False)
         self.p_rec.addLegend(offset=(-10, 10))
-        self.c_force = self.p_rec.plot(pen=pg.mkPen("#2b7bb9", width=1), name="hammer (last hit)")
-        self.c_resp = self.p_rec.plot(pen=pg.mkPen((211, 84, 0, 160), width=1), name="response (last hit)")
-        self.c_wf = self.p_rec.plot(pen=pg.mkPen("#1e8449", width=2), name="force window")
-        self.c_we = self.p_rec.plot(pen=pg.mkPen("#8e44ad", width=2, style=Qt.DashLine), name="exponential window")
+        self.c_force = self.p_rec.plot(pen=pg.mkPen(C.blue, width=1), name="hammer (last hit)")
+        self.c_resp = self.p_rec.plot(pen=pg.mkPen(C.B, width=1), name="response (last hit)")
+        self.c_wf = self.p_rec.plot(pen=pg.mkPen(C.ok, width=2), name="force window")
+        self.c_we = self.p_rec.plot(pen=pg.mkPen(C.purple, width=2, style=Qt.DashLine), name="exponential window")
         self.pre_region = pg.LinearRegionItem(movable=False, brush=pg.mkBrush(127, 140, 141, 40), pen=pg.mkPen(None))
         self.p_rec.addItem(self.pre_region)
-        self.trig_line = pg.InfiniteLine(pos=0, angle=90, pen=pg.mkPen("#c0392b", style=Qt.DashLine))
+        self.trig_line = pg.InfiniteLine(pos=0, angle=90, pen=pg.mkPen(C.red, style=Qt.DashLine))
         self.p_rec.addItem(self.trig_line)
         self.p_trig = pg.PlotWidget(title="Trigger pulse (one event)")
         self.p_trig.showGrid(x=True, y=True, alpha=0.3)
         for ax in ("bottom", "left"):
             self.p_trig.getAxis(ax).enableAutoSIPrefix(False)
-        self.c_trig = self.p_trig.plot(pen=pg.mkPen("#8e44ad", width=2), stepMode="center")
-        self.c_trig_pts = self.p_trig.plot(pen=None, symbol="o", symbolSize=5, symbolBrush="#8e44ad", symbolPen=None)
-        self.p_trig.addItem(pg.InfiniteLine(pos=0, angle=90, pen=pg.mkPen("#7f8c8d", style=Qt.DashLine)))
+        self.c_trig = self.p_trig.plot(pen=pg.mkPen(C.purple, width=2), stepMode="center")
+        self.c_trig_pts = self.p_trig.plot(pen=None, symbol="o", symbolSize=5, symbolBrush=C.purple, symbolPen=None)
+        self.p_trig.addItem(pg.InfiniteLine(pos=0, angle=90, pen=pg.mkPen(C.gray, style=Qt.DashLine)))
         self.p_trig.setVisible(False)
         self.zoom = QCheckBox("Zoom on the pulse")
         self.zoom.setChecked(False)
@@ -640,7 +641,7 @@ class AcquisitionSetup(QWidget):
         t = self.get_trigger()
         kind = output_kind(t.physical)
         self.trg_kind.setText({"AO": "AO", "DO": "DO line", "PFI": "PFI"}.get(
-            kind, "<span style='color:#c0392b'>unknown type</span>"))
+            kind, f"<span style='color:{C.red}'>unknown type</span>"))
         frame = t.frame_sync
         self.trg_level_v.setEnabled(kind == "AO" and not frame)
         for w in (self.trg_width, self.trg_timing, self.trg_pol):
@@ -655,17 +656,17 @@ class AcquisitionSetup(QWidget):
             return (f"<br><b>Frame sync:</b> AI sample clock → {t.physical}: one pulse per sample ({a.fs:g}/s) from sample 0. "
                     "Camera in external-sync mode ⇒ <b>frame f = sample f</b>, so every hit's trigger sample "
                     "(hit log) is also its frame number."
-                    + ("" if kind == "PFI" else " <span style='color:#c0392b'><b>Choose a PFI terminal.</b></span>"))
-        C = a.chunk_samples()
+                    + ("" if kind == "PFI" else f" <span style='color:{C.red}'><b>Choose a PFI terminal.</b></span>"))
+        nc = a.chunk_samples()
         if t.hw_timed:
-            lo, hi = a.out_chunks() * C, (a.out_chunks() + 1) * C
+            lo, hi = a.out_chunks() * nc, (a.out_chunks() + 1) * nc
             delay = (f"leaves {lo / a.fs * 1000:.0f}–{hi / a.fs * 1000:.0f} ms after the event is seen "
                      "(output queue), at a sample index that is logged exactly")
         else:
             delay = "leaves a few ms after the event is seen (software write; logged index approximate)"
         mi = t.mode_index()
         when = {0: "once at sample 0 (start of the acquisition)",
-                1: f"for every detected hit; the hit is seen up to one read ({C / a.fs * 1000:.0f} ms) after it "
+                1: f"for every detected hit; the hit is seen up to one read ({nc / a.fs * 1000:.0f} ms) after it "
                    "crosses the level",
                 2: f"for every accepted hit, i.e. once its record is complete ({(a.block_size - a.pre_samples) / a.fs:.2f} s "
                    "after the trigger) and it passed the checks — or when you click Accept",

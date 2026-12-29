@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QGr
 
 from ..config import ChannelConfig
 from ..processing import force_rolloff
-from .plots import COLOR_A, COLOR_B, DualAxisPlot
+from .colors import C, solid_button
+from .plots import DualAxisPlot
 
 NONE_ITEM = "(none)"
 
@@ -54,9 +55,13 @@ def _set_bar(b: QProgressBar, value: float, rng: float, unit: str):
     frac = value / rng if rng > 0 else 0
     b.setValue(int(min(1000, 1000 * frac)))
     b.setFormat(f"{value:.3g} {unit}  ({100 * frac:.0f} %)")
-    col = "#27ae60" if frac < 0.7 else ("#f39c12" if frac < 0.95 else "#c0392b")
-    b.setStyleSheet(f"QProgressBar {{ border: 1px solid #bbb; border-radius: 3px; text-align: center }}"
-                    f"QProgressBar::chunk {{ background: {col}; }}")
+    # half-transparent fills: the text on them reads well in both themes
+    col = "39,174,96" if frac < 0.7 else ("243,156,18" if frac < 0.95 else "192,57,43")
+    if b.property("fill") != col:                 # a new style sheet is costly: only when it changes
+        b.setProperty("fill", col)
+        b.setStyleSheet("QProgressBar { border: 1px solid palette(mid); border-radius: 3px; text-align: center; "
+                        "background: palette(base) }"
+                        f"QProgressBar::chunk {{ background: rgba({col},160); border-radius: 2px }}")
 
 
 class ProbePanel(QWidget):
@@ -78,20 +83,18 @@ class ProbePanel(QWidget):
         self._level_u = ""
 
         intro = QLabel("Tap the structure where you plan to hit and where the responses are weakest. Nothing is "
-                       "averaged or saved. Watch the meters: <span style='color:#27ae60'>green</span> &lt; 70 % of the "
-                       "range, <span style='color:#f39c12'>orange</span> &lt; 95 %, "
-                       "<span style='color:#c0392b'>red</span> = (almost) overloaded.")
+                       f"averaged or saved. Watch the meters: <span style='color:{C.green}'>green</span> &lt; 70 % of the "
+                       f"range, <span style='color:{C.yellow}'>orange</span> &lt; 95 %, "
+                       f"<span style='color:{C.red}'>red</span> = (almost) overloaded.")
         intro.setWordWrap(True)
         intro.setMinimumWidth(100)
         self.btn_start = QPushButton("▶  Start probe")
         self.btn_start.setMinimumHeight(34)
-        self.btn_start.setStyleSheet("QPushButton { background:#8e44ad; color:white; font-weight:bold; "
-                                     "border-radius:4px; padding:0 14px } QPushButton:disabled { background:#95a5a6 }")
+        self.btn_start.setStyleSheet(solid_button("probe", "0 14px"))
         self.btn_stop = QPushButton("■  Stop")
         self.btn_stop.setMinimumHeight(34)
         self.btn_stop.setEnabled(False)
-        self.btn_stop.setStyleSheet("QPushButton { background:#c0392b; color:white; font-weight:bold; "
-                                    "border-radius:4px; padding:0 14px } QPushButton:disabled { background:#95a5a6 }")
+        self.btn_stop.setStyleSheet(solid_button("stop", "0 14px"))
         self.btn_reset = QPushButton("Reset peak hold")
         self.btn_sim = QPushButton("🔨 Simulate a hit")
         self.btn_sim.setToolTip("Simulation mode only: strike the simulated structure now")
@@ -156,14 +159,14 @@ class ProbePanel(QWidget):
 
         # ---------------- plots
         self.sel_a, self.sel_b = QComboBox(), QComboBox()
-        self.sel_a.setStyleSheet(f"QComboBox {{ color: {COLOR_A} }}")
-        self.sel_b.setStyleSheet(f"QComboBox {{ color: {COLOR_B} }}")
+        self.sel_a.setStyleSheet(f"QComboBox {{ color: {C.A} }}")
+        self.sel_b.setStyleSheet(f"QComboBox {{ color: {C.B} }}")
         for c in (self.sel_a, self.sel_b):
             c.currentIndexChanged.connect(self._redraw)
         self.p_scope = DualAxisPlot(downsample=True)
         self.p_scope.setLabel("bottom", "Time from start of acquisition", "s")
         self.p_scope.setTitle("Live (last 2 s)")
-        self.lvl_line = pg.InfiniteLine(angle=0, pen=pg.mkPen("#c0392b", style=Qt.DashLine))
+        self.lvl_line = pg.InfiniteLine(angle=0, pen=pg.mkPen(C.red, style=Qt.DashLine))
         self.p_scope.addItem(self.lvl_line)
         self.p_hit = DualAxisPlot()
         self.p_hit.setLabel("bottom", "Time from trigger", "s")
@@ -173,12 +176,12 @@ class ProbePanel(QWidget):
         self.p_fs.setLabel("left", "Level", "dB re low-frequency level")
         self.p_fs.showGrid(x=True, y=True, alpha=0.3)
         self.p_fs.getAxis("bottom").enableAutoSIPrefix(False)
-        self.c_fs = self.p_fs.plot(pen=pg.mkPen("#2b7bb9", width=1.5))
+        self.c_fs = self.p_fs.plot(pen=pg.mkPen(C.blue, width=1.5))
         for db in (-10, -20):
-            self.p_fs.addItem(pg.InfiniteLine(pos=db, angle=0, pen=pg.mkPen("#7f8c8d", style=Qt.DashLine),
-                                              label=f"{db} dB", labelOpts={"position": 0.95, "color": "#7f8c8d"}))
-        self.f10 = pg.InfiniteLine(angle=90, pen=pg.mkPen("#27ae60", width=1.5), label="−10 dB",
-                                   labelOpts={"position": 0.9, "color": "#27ae60"})
+            self.p_fs.addItem(pg.InfiniteLine(pos=db, angle=0, pen=pg.mkPen(C.gray, style=Qt.DashLine),
+                                              label=f"{db} dB", labelOpts={"position": 0.95, "color": C.gray}))
+        self.f10 = pg.InfiniteLine(angle=90, pen=pg.mkPen(C.green, width=1.5), label="−10 dB",
+                                   labelOpts={"position": 0.9, "color": C.green})
         self.p_fs.addItem(self.f10)
         self.p_fs.setYRange(-40, 5)
         self.hit_info = QLabel()
@@ -285,7 +288,7 @@ class ProbePanel(QWidget):
             self.pulse_info.setText(f"External trigger on {trig.physical}: <i>{trig.mode}</i>. "
                                     + ("The output is channel <b>Trigger output</b> (B); " if self._trig_wave else
                                        "On-demand: no waveform is recorded; ")
-                                    + "<span style='color:#8e44ad'>purple lines</span> mark the pulses.")
+                                    + f"<span style='color:{C.purple}'>purple lines</span> mark the pulses.")
         self.suggest.setText("Tap the structure a few times: suggestions appear here.")
         self.c_fs.setData([], [])
         self.p_hit.set_curves([], [])
@@ -332,7 +335,7 @@ class ProbePanel(QWidget):
         if h is not None and rec.get("hit") and rec["hit"] == h.number:
             rel = f", <b>{(rec['sample'] - h.sample) / h.fs * 1000:.0f} ms after the hit's trigger point</b>"
         self.pulse_info.setText(
-            f"<span style='color:#8e44ad'><b>Pulse {rec['pulse']}</b></span> ({rec['reason']}) on "
+            f"<span style='color:{C.purple}'><b>Pulse {rec['pulse']}</b></span> ({rec['reason']}) on "
             f"{self.trig.physical if self.trig else ''} at sample {rec['sample']}"
             + ("" if rec["exact"] else " (approx.)") + rel
             + f"; {rec['latency_ms']:.0f} ms after the software saw the event.")
@@ -370,8 +373,8 @@ class ProbePanel(QWidget):
             msg.append(f"hammer peak <b>{hit.peaks[self.ref_i]:.4g} {c.units}</b>; tip excites up to "
                        f"<b>{f10:.0f} Hz</b> (−10 dB), {f20:.0f} Hz (−20 dB)")
         bad = [ch.message for ch in hit.checks if not ch.ok]
-        msg.append(("<span style='color:#c0392b'>" + "; ".join(bad) + "</span>") if bad else
-                   "<span style='color:#1e8449'>checks ok</span>")
+        msg.append((f"<span style='color:{C.red}'>" + "; ".join(bad) + "</span>") if bad else
+                   f"<span style='color:{C.ok}'>checks ok</span>")
         self.hit_info.setText(" · ".join(msg))
         self._update_pulse_info()
         self._update_suggestions()
@@ -388,8 +391,8 @@ class ProbePanel(QWidget):
         n = len(self.channels)
 
         def mark(plot, x, text=""):
-            ln = pg.InfiniteLine(pos=x, angle=90, pen=pg.mkPen("#8e44ad", width=1.5, style=Qt.DashLine),
-                                 label=text, labelOpts={"position": 0.92, "color": "#8e44ad"})
+            ln = pg.InfiniteLine(pos=x, angle=90, pen=pg.mkPen(C.purple, width=1.5, style=Qt.DashLine),
+                                 label=text, labelOpts={"position": 0.92, "color": C.purple})
             plot.addItem(ln)
             self._marks.append((plot, ln))
 
@@ -450,7 +453,7 @@ class ProbePanel(QWidget):
                 continue
             r = nice_ceil(head * p)
             self._sugg_rng[c.name] = r
-            flag = (" <span style='color:#c0392b'>↑</span>" if r > c.max_range else
+            flag = (f" <span style='color:{C.red}'>↑</span>" if r > c.max_range else
                     (" ↓" if r < c.max_range / 4 else ""))
             rows.append(f"{c.name} ±{r:g} {c.units}{flag}")
         if rows:

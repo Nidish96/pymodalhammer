@@ -12,3 +12,4 @@
 
 __version__ = "0.1.0b1"          # first beta
 __license__ = "GPL-3.0-or-later"
+__url__ = "https://github.com/Nidish96/pymodalhammer"
