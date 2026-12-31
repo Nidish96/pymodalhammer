@@ -22,6 +22,7 @@ known reference before relying on them.
 - *External trigger* (e.g. high-speed camera): pulses at the start, on every hit, on every accepted
   hit, on the first hit of a point or when a point is complete, or a frame clock; every pulse logged
   with its sample index.
+- Live mode indicator (CMIF, QMIF, MMIF, NMIF) and combined coherence of all responses while measuring.
 - Saves FRFs as UFF 58 and time data as TDMS, with hit and trigger logs.
 - *Data Viewer*: FRFs, time data and spectra of saved points, re-processing, and comparison of
   several points (FRF, spectrum, time data).
@@ -33,6 +34,8 @@ known reference before relying on them.
   expansion to all FE nodes, MAC against the FE modes, export to ParaView (=.vtu=) and UFF.
 - *Sensor placement wizard* (Tools menu): where to put the sensors and hammer positions, from the
   FE modes, before the test (effective independence, QR, MinMAC).
+- *Workspaces* (=.pmhw=): the state of all tabs in one file, including a point that is not saved yet,
+  to continue later.
 - *Time data only*: with just the hammer channel (no responses) the hits are recorded and saved as
   time data, with the same trigger settings and external trigger output, and no FRFs.
 - *Light and dark mode* (/View → Dark mode/, =Ctrl+Shift+D=, or the button in the status bar).
@@ -79,6 +82,7 @@ QT_QPA_PLATFORM=offscreen python tests/gui_time_only.py
 python tests/test_modal.py
 QT_QPA_PLATFORM=offscreen python tests/gui_modal.py
 QT_QPA_PLATFORM=offscreen python tests/gui_theme.py
+QT_QPA_PLATFORM=offscreen python tests/gui_workspace.py
 #+end_src
 
 * Status

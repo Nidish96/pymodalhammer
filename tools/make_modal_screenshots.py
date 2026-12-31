@@ -23,7 +23,7 @@ import pyqtgraph as pg                                                      # no
 from PySide6.QtCore import QSettings                                        # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox                     # noqa: E402
 
-from pymodalhammer import fe, modal                                         # noqa: E402
+from pymodalhammer import fe, modal, placement                                         # noqa: E402
 from pymodalhammer.config import DONE_ACTIONS, default_config              # noqa: E402
 from pymodalhammer.gui.main_window import MainWindow                        # noqa: E402
 from pymodalhammer.results import find_runs                                 # noqa: E402
@@ -146,5 +146,12 @@ pl._estimate()
 wait(lambda: pl._job is None or not getattr(pl, "_busy", False), 60, "estimate")
 pump(1500)
 shot(w, "24_sensor_placement.png")
+pl.b_top.setChecked(True)
+shot(w, "28_placement_top.png")
+pl.b_top.setChecked(False)
+pl.pages.setCurrentIndex(1)
+pl.drives = [placement.Drive(centre[1], "-Z")]
+pl._changed()
+shot(w, "27_placement_inputs.png")
 w.close()
 print("done:", OUT)

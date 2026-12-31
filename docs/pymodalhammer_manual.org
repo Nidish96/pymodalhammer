@@ -1,7 +1,7 @@
 #+TITLE: pymodalhammer — User Manual
 #+SUBTITLE: Impact-hammer modal testing with NI-DAQmx · version 0.1.0b1 (first beta)
 #+AUTHOR: The pymodalhammer authors
-#+DATE: November 2026
+#+DATE: December 2026
 #+LANGUAGE: en
 #+STARTUP: overview
 #+OPTIONS: toc:2 num:t ^:{} H:4 broken-links:mark ':t
@@ -156,6 +156,13 @@ The work is organised in tabs, used from left to right:
 - *File*: /New setup/ (Ctrl+N), /Open setup…/ (Ctrl+O), /Save setup/ (Ctrl+S), /Save setup as…/,
   /Quit/ (Ctrl+Q). A setup is a JSON file with every setting of every tab. The last setup is
   restored automatically when the program starts.
+- *File → Save workspace* (Ctrl+Shift+W) stores the state of *all* tabs in one =.pmhw= file: the setup, the
+  hits of a point that is not saved yet, the open run with its ticked hits and windows, picked modes,
+  sensors, geometry, sensor placement and the view. /Open workspace…/ (Ctrl+Shift+O) or /Reopen last
+  workspace/ continues there; an unfinished point goes on with /Continue/ or can be saved. Saved points
+  and FE models are not copied: keep them in one folder with the workspace, then the folder can be moved
+  as a whole. The program asks for files that it cannot find. If something could not be restored,
+  the next save asks for a new name, so the complete file stays. The live signal and undo steps are not stored.
 - *Hardware*: /Refresh NI devices/ (F5), /Simulation mode/, /Simulator: random hits/.
 - *Tools*: /Sensor placement wizard…/ opens tab 0.
 - *View*: /Dark mode/ (Ctrl+Shift+D).
@@ -173,6 +180,105 @@ switch to light mode first if you want figures with a white background.
 
 While an acquisition runs, the settings that must not change are locked; they unlock when it stops.
 Every tab scrolls if the screen is smaller than its content, so the window can always be maximised.
+
+* Sensor placement wizard
+The wizard answers two questions before a test: where should the sensors go, and does the hammer excite all modes
+where it hits? It needs an FE result with mode shapes (=.rmed= or =.med=); without one, skip this section.
+
+** Step by step
+1. Open the wizard with /Tools → Sensor placement wizard…/ and load the FE model with /Open FE result…/.
+2. Tick the modes that the test shall measure.
+3. Set the number of sensors and their direction, then press *Estimate sensor locations*.
+4. Look at the verdict at the top right, and move, add or delete sensors on page /4 · Sensors/.
+5. Add the hammer position on page /5 · Inputs/ and check that no mode is hardly excited.
+6. Press /Use in tab 6/ to take the plan over as test nodes, or save it as a list.
+7. Mount the sensors, and enter the same node numbers and directions on the Channel Setup tab (and the hammer node on
+   the Measurement tab).
+
+In a *roving-hammer* test the many places are the hammer positions and the few are the accelerometers. By
+reciprocity the plan works the other way round: use the estimated /sensors/ as hammer positions and the /inputs/ as the
+places of the accelerometers.
+
+#+CAPTION: Sensor placement: model, modes, settings and sensors (left), estimated places on the benefit map (centre), AutoMAC and the effect of the number of sensors (right). Demonstration plate model.
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/24_sensor_placement.png]]
+
+From the mode shapes of an FE model the wizard estimates where few sensors can measure all modes and tell them apart.
+The FE model is shared with the Mode Shapes tab: a file opened in one tab is there in the other. Closing
+tab 0 keeps the sensors until the program ends or another model is opened.
+
+** Settings
+- /Modes to measure/: tick them, or type for example =7-10, 14=. Default: the first ten elastic modes.
+- /Sensors/: the total number. To tell all modes apart it takes at least as many measured directions as
+  modes; with fewer the program warns and gives the best places for what is there. 1.5 times as many is a good start.
+- /Measure/: the direction of the sensors. /Best of X, Y, Z/ chooses one global axis for every place.
+- /Place on/: the whole surface, or a node or element group of the FE model.
+- /Distance/: the smallest distance between two sensors, in percent of the model size.
+
+** Methods
+- /Effective independence/ (Kammer 1991) removes the candidate that contributes least to the independence of the modes,
+  again and again, until the wanted number is left. The usual choice.
+- /EfI, weighted by response/ also takes the average driving-point residue \(\sum\phi^2/\omega\) into account, so it
+  avoids places that hardly move.
+- /QR decomposition/ (Schedlinski and Link 1996) picks the largest independent places one after the other.
+- /MinMAC/ (Carne and Dohrmann 1995) adds the place that gives the smallest off-diagonal AutoMAC.
+
+None of them guarantees the best possible set, and they know only the FE model: accessibility, sensor mass and cables are
+up to you.
+
+** Quality
+/What am I looking at?/ explains the plots in a few lines. The AutoMAC compares the modes with each other at the sensors only. A large value off the diagonal means that the test
+cannot tell these two modes apart. The lower plot shows the largest of these values for other numbers of sensors; click on it to
+choose a number. /Good/ means at most 0.1 with a condition number below 5, /Usable/ at most 0.25 and below 20. These limits are rules
+of thumb. The /Benefit map/ colours the surface by what one more sensor would add there; the colour bar
+beside the model gives the values (1 = best place).
+
+** Adjusting
+#+CAPTION: /Top 10 %/: the pink nodes are the best places for the next sensor.
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/28_placement_top.png]]
+
+- *Top 10 %* marks the best tenth of the possible nodes for the next sensor in pink. The marks follow every change, so
+  you can place sensors one by one: switch on /Add by click/ and click a pink node, then look at the new marks. On the
+  page /Inputs/ they show the best nodes for an input. Places with a sensor, places excluded with /Not here/ and
+  places outside /Place on/ are never marked.
+- Drag a sensor over the model to move it. /Add by click/ adds sensors. Node and direction can also be changed in the table.
+- The order of the rows is the numbering. Drag rows, use ▲ and ▼, or /Order/ (by clicking on the model, around or along an
+  axis, reverse). Selecting, deleting and undo work as in the Mode Shapes tab.
+- /Weight/ in the table tells how much depends on a sensor: near 1, the modes cannot be told apart without it.
+- /Keep/: the next estimate does not change this sensor. It is ticked when you add or change a sensor yourself.
+- /Not here/ deletes the selected sensors and excludes the places around them from the next estimate.
+- /Use in tab 6/ makes the sensors the test nodes 1, 2, … of the Mode Shapes tab. A sensor along the surface normal
+  has its local X axis there.
+
+** Inputs
+#+CAPTION: Page /Inputs/: a hammer position near the end of the plate. The column /Input/ shows how well each mode is excited, and the input map where another input would help.
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/27_placement_inputs.png]]
+
+The page /Inputs/ holds the hammer positions (for a fixed-hammer test, or the drive point of a
+roving test). /Add by click/ and choose the direction of the force: along the surface normal
+(-Normal pushes into the part), a global axis or any vector. Drag an input to move it.
+- The column /Input/ of the mode table shows how much a mode moves at the best input along the force, in percent of its
+  largest motion. Below 10 % the mode is hardly excited; the input is then close to a node line of this mode.
+- The /Input map/ colours the surface by the *score*, one number for all modes to measure. With an input selected, it shows
+  the best places for this one.
+- The score is the geometric mean of the motions \(r_j\) of the \(n\) modes at the input along the force, each relative
+  to the largest motion of its mode: \(\left(r_1 r_2 \cdots r_n\right)^{1/n}\). It is the /optimum driving point/ (ODP,
+  Imamovic 1998), as a percentage. A plain average would hide a missed mode behind strong ones, and the weakest mode alone
+  would reject a place that is good for all others. With several inputs every mode counts with its best input.
+  Motions below 1 % count as 1 %.
+- A good score can still leave one mode out. Such modes are listed in red below the inputs: move the input or add one.
+- /Sensor at input/ puts a sensor there that measures along the force. Such a drive point is needed to scale the mode
+  shapes to unit modal mass.
+The inputs do not change the estimated sensor locations.
+
+** Node lists
+/Save list…/ writes the sensors and inputs as CSV, one row per measured direction: type, number, FE node, coordinates
+and global direction. /Load list…/ (or dropping the file) reads it again, in this tab or in the Mode Shapes tab. Other
+files work too: only FE node numbers, or the columns node, x, y, z, with or without a header line. If a node number
+does not fit the coordinates, the nearest node is used. A loaded list replaces the present one; Ctrl+Z brings that
+back. Loaded sensors are ticked at /Keep/.
 
 * Channel Setup
 One row per sensor. The table is the same as in the companion shaker program.
@@ -515,6 +621,21 @@ averaged hits only, or only the selected / latest hit), and *Zoom hammer on the 
 #+ATTR_LATEX: :width \textwidth :placement [H]
 [[file:screenshots/12_measurement_frf.png]]
 
+*All responses*: two optional aids below the estimators use every response channel except further force channels.
+They follow every hit you accept, reject or delete.
+- /Mode indicator/ adds a plot for the ticked estimators: CMIF and QMIF peak at modes, MMIF and NMIF dip towards 0.
+  All but CMIF look at the phase. One hammer point is one reference, so there is one curve, and two modes at almost
+  the same frequency look like one; the Modal Fitting tab uses all points together.
+- /Combined coherence/ adds two lines to the coherence plot. The thick one is the share of the total response power that
+  the hammer force explains, \(\sum_i G_{yy,i}\gamma_i^2 / \sum_i G_{yy,i}\) (channels with other units are scaled to
+  equal RMS first). It stays high at the anti-resonance of a single channel; a drop means that the whole
+  measurement is poor there. The thin one is the lowest single response: if it is low everywhere, one
+  sensor or cable is bad. With a single hit every coherence is 1.
+
+#+CAPTION: Visual aids from all responses: combined coherence (thick, top) and the CMIF, whose peaks are the modes of the simulated structure.
+#+ATTR_LATEX: :width \textwidth :placement [H]
+[[file:screenshots/26_mode_indicator.png]]
+
 Reading the coherence: close to 1 where the hits agree and there is enough excitation; low at
 anti-resonances (little response) and above the hammer tip's bandwidth (little force). A dip at a
 resonance suggests leakage (use a longer record or the exponential window) or a non-linearity.
@@ -643,7 +764,8 @@ length and sample rate. The band starts from Δf up to where the hammer's force 
 by 10 dB, the range the tip excites reliably.
 
 After a point is saved on the Measurement tab, its folder is opened here the next time you show the
-tab (unless modes are being picked).
+tab (unless modes are being picked). If you scan a folder again after adding points, the picked modes are kept
+and their participation is fitted to the new set of points; the tab says so.
 
 ** Labels
 *Labels…* changes the names, node IDs and directions of the responses and references. Type them, paste a
@@ -682,6 +804,8 @@ accelerometer at 1+Z is a valid drive point. Strain, pressure and voltage keep t
    FRFs, labels, band and settings, so you can pick, remove and refine further. If the FRFs were moved, the program
    asks for them.
 
+*Tips/Tricks* shows the advice below in a window that can stay open while you work.
+
 Picked modes are kept when the band moves, so a wide range can be fitted band by band. Modes inside the
 current band are fitted over it, the others over the band they were picked in; overlapping bands are
 merged, and separate bands are fitted independently.
@@ -692,6 +816,21 @@ merged, and separate bands are fitted independently.
 mode's frequency, with the τ shown on the Acquisition Setup tab (also stored in =setup.json= as
 =exp_tau_s=).
 #+end_quote
+
+** Good practice
+- *Check the data first*: fit only where the coherence is good. A peak at 50/60 Hz or a multiple may be mains hum.
+- *Strongest mode first*: fit the highest CMIF peak, then the next highest. After each pick the synthesized curve
+  should come closer to the measured one; where it still misses, a mode is missing.
+- *Small bands*: a few modes at a time, with the limits in the valleys, never on a peak.
+- *Pick from straight columns* of green circles, where the column has just settled. High orders also fit noise.
+- *Close modes*: with several references (hammer points), two CMIF curves that peak together mean two modes. Zoom in
+  with Shift+drag and look for two columns side by side.
+- *Doubtful mode*: try a second method. Look at several responses, not only the best one.
+- *Residuals*: keep both on; they stand for the modes outside the band.
+- *MPC*: with light damping it should be close to 1. A low value points to noise, a poor pole or a close mode that was missed.
+- *Refine last*, when every visible mode in the band is picked. If a mode then moves a lot, one is probably missing.
+- *Damping needs resolution*: a peak is about \(2\zeta f\) wide (1 % at 100 Hz: 2 Hz). With fewer than about 5 frequency
+  lines across it, measure again with a longer record.
 
 ** Methods
 No method is best for all data. If two of them agree on a mode, it is most likely real.
@@ -751,6 +890,17 @@ The tab uses the modes picked on the Modal Fitting tab and follows every change 
 takes a saved modal model (=.json=) instead. In a roving-hammer test the test nodes are the hammer
 positions (plus sensors at nodes that were not hit).
 
+** Step by step
+1. Pick the modes on the Modal Fitting tab, or open saved modes.
+2. Load the FE result with /Open FE result…/.
+3. Place the test nodes on the mesh: click them, add a group, load a node list, or take them over from the wizard with
+   /Use in tab 6/. The numbers must be the node IDs of the hammer points and channels.
+4. Check the local axes in the display /Geometry/, and connect the nodes with /Lines/.
+5. Look at the display /Test/. It uses only the measured data, so a wrong number or sign shows up here.
+6. Tick the FE modes of the basis, clearly fewer than measured directions.
+7. Compare: /Overlay/, the column /Match/ and the MAC.
+8. Save the expanded shapes for ParaView or as UFF.
+
 ** FE model
 /Open FE result…/ reads a MED file (=.rmed=, =.med=) of Code_Aster / Salome-Meca: mesh, node and element groups,
 and the displacement field with one step per mode. For a 3-D solid mesh the program asks whether to
@@ -783,7 +933,7 @@ shows the test shapes on the nodes you type.
   saved with the geometry.
 - *Inputs*: where the hammer acts, as test node and local axis (1-X) or global direction (5(0, 0, -1)), with
   commas between several. Or switch on /Click/, click a node and choose the direction. The blue arrow shows the force.
-  If the field is empty, up to three references of the measurement are shown.
+  If the field is empty, the references of the measurement (the hammer points) are used, with arrows if there are at most three.
 - *Lists*: /More → Save node list…/ and /Load node list…/ keep sensors, local axes and inputs as CSV
   (see [[*Node lists]]).
 - *Without an FE model*: type the coordinates or paste rows with node, x, y, z. /Lines/ and /Faces/ connect the
@@ -797,6 +947,11 @@ modes at the measured directions \(\Phi_a\) and on all nodes \(\Phi_n\):
 \[ q = \Phi_a^{+}\,\phi_{\mathrm{test}}, \qquad \phi_{\mathrm{exp}} = \Phi_n\,q . \]
 - Tick the FE modes of the basis or type them (7-10, 14). Use clearly fewer modes than measured directions: with
   equal numbers the sensors are always matched exactly, and with more the result is not unique.
+- The column /Input/ helps to choose them: how much the FE mode moves at the best input along the force, in percent of
+  its largest motion, as in the placement tab. In a roving-hammer test every hammer point counts. Below 10 % the test
+  hardly contains the mode (red if it is ticked). /Select → Excited by the inputs/ ticks all elastic modes from 10 %,
+  /Untick hardly excited modes/ only removes the weak ones. The column needs an input at a node of the FE model. It says
+  nothing about the bandwidth of the hammer tip or about how well the sensors tell the modes apart.
 - *Match* is the MAC between the measured and the expanded shape at the sensors. A low value means that the basis
   does not contain this mode, or that numbers or directions of sensors are wrong.
 - *MAC* compares the expanded shapes with all FE modes. Only the modes of the basis can have large values, so read
@@ -815,71 +970,6 @@ imported, the FE file is read again for this, so it must still be in its place. 
 
 The 3-D view needs OpenGL 2 or newer. Without it (for example over some remote desktops) the tab
 still calculates the expansion and the MAC, and saves.
-
-* Sensor placement
-#+CAPTION: Sensor placement: model, modes, settings and sensors (left), estimated places on the benefit map (centre), AutoMAC and the effect of the number of sensors (right). Demonstration plate model.
-#+ATTR_LATEX: :width \textwidth :placement [H]
-[[file:screenshots/24_sensor_placement.png]]
-
-/Tools → Sensor placement wizard…/ opens tab 0. From the mode shapes of an FE model it estimates
-where few sensors (and, for a roving-hammer test, few hammer positions, by reciprocity) can measure
-all modes and tell them apart. Use it before the test. The FE model is shared with the Mode Shapes
-tab: a file opened in one tab is there in the other. Closing tab 0 keeps the sensors until the
-program ends or another model is opened.
-
-** Settings
-- /Modes to measure/: tick them, or type for example =7-10, 14=. Default: the first ten elastic modes.
-- /Sensors/: the total number. To tell all modes apart it takes at least as many measured directions as
-  modes; with fewer the program warns and gives the best places for what is there. 1.5 times as many is a good start.
-- /Measure/: the direction of the sensors. /Best of X, Y, Z/ chooses one global axis for every place.
-- /Place on/: the whole surface, or a node or element group of the FE model.
-- /Distance/: the smallest distance between two sensors, in percent of the model size.
-
-** Methods
-- /Effective independence/ (Kammer 1991) removes the candidate that contributes least to the independence of the modes,
-  again and again, until the wanted number is left. The usual choice.
-- /EfI, weighted by response/ also takes the average driving-point residue \(\sum\phi^2/\omega\) into account, so it
-  avoids places that hardly move.
-- /QR decomposition/ (Schedlinski and Link 1996) picks the largest independent places one after the other.
-- /MinMAC/ (Carne and Dohrmann 1995) adds the place that gives the smallest off-diagonal AutoMAC.
-
-None of them guarantees the best possible set, and they know only the FE model: accessibility, sensor mass and cables are
-up to you.
-
-** Quality
-/What am I looking at?/ explains the plots in a few lines. The AutoMAC compares the modes with each other at the sensors only. A large value off the diagonal means that the test
-cannot tell these two modes apart. The lower plot shows the largest of these values for other numbers of sensors; click on it to
-choose a number. /Good/ means at most 0.1 with a condition number below 5, /Usable/ at most 0.25 and below 20. These limits are rules
-of thumb. The /Benefit map/ colours the surface by what one more sensor would add there.
-
-** Adjusting
-- Drag a sensor over the model to move it. /Add by click/ adds sensors. Node and direction can also be changed in the table.
-- The order of the rows is the numbering. Drag rows, use ▲ and ▼, or /Order/ (by clicking on the model, around or along an
-  axis, reverse). Selecting, deleting and undo work as in the Mode Shapes tab.
-- /Weight/ in the table tells how much depends on a sensor: near 1, the modes cannot be told apart without it.
-- /Keep/: the next estimate does not change this sensor. It is ticked when you add or change a sensor yourself.
-- /Not here/ deletes the selected sensors and excludes the places around them from the next estimate.
-- /Use in tab 6/ makes the sensors the test nodes 1, 2, … of the Mode Shapes tab. A sensor along the surface normal
-  has its local X axis there.
-
-** Inputs
-The page /Inputs/ holds the hammer positions (for a fixed-hammer test, or the drive point of a
-roving test). /Add by click/ and choose the direction of the force: along the surface normal
-(-Normal pushes into the part), a global axis or any vector. Drag an input to move it.
-- The column /Input/ of the mode table shows how much a mode moves at the best input along the force, in percent of its
-  largest motion. Below 10 % the mode is hardly excited; the input is then close to a node line of this mode.
-- The /Input map/ colours the surface by the weakest mode: yellow places excite all modes to measure. With an input
-  selected, it shows the best places for this one.
-- /Sensor at input/ puts a sensor there that measures along the force. Such a drive point is needed to scale the mode
-  shapes to unit modal mass.
-The inputs do not change the estimated sensor locations.
-
-** Node lists
-/Save list…/ writes the sensors and inputs as CSV, one row per measured direction: type, number, FE node, coordinates
-and global direction. /Load list…/ (or dropping the file) reads it again, in this tab or in the Mode Shapes tab. Other
-files work too: only FE node numbers, or the columns node, x, y, z, with or without a header line. If a node number
-does not fit the coordinates, the nearest node is used. A loaded list replaces the present one; Ctrl+Z brings that
-back. Loaded sensors are ticked at /Keep/.
 
 * Saved files
 Each saved point goes to its own folder:
@@ -1047,6 +1137,7 @@ python tests/test_modal.py
 QT_QPA_PLATFORM=offscreen python tests/gui_modal.py
 # light and dark mode, switched during a measurement
 QT_QPA_PLATFORM=offscreen python tests/gui_theme.py
+QT_QPA_PLATFORM=offscreen python tests/gui_workspace.py
 #+end_src
 The tests use their own settings, so they never change your saved setup. The screenshots in this
 manual are made by =tools/make_screenshots.py= from a simulated session; those of the modal tabs by

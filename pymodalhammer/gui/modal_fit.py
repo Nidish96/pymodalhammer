@@ -18,7 +18,7 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox,
                                QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
@@ -28,10 +28,32 @@ from ..results import find_runs, is_run, scan_run
 from .colors import SOLID, C
 from .modal_labels import LabelDialog
 from .plots import export_dialog
+from .widget_state import restore, values
 
 AXIS_W, RIGHT_W = 66, 46              # equal axis widths keep the x axes of all plots aligned
 FILL_REST = "#6f7f78"                 # the part of the button that is not filled yet
 PICK_RADIUS = 14                      # px: how close a click has to be to a pole
+TIPS = """<style>p { margin: 0 0 7px 0 }</style>
+<p><b>1 · Check the data first.</b> Fit only where the coherence is good. A peak at 50/60 Hz or a multiple may be mains
+hum.</p>
+<p><b>2 · Strongest mode first.</b> Fit the highest CMIF peak, then the next highest, and so on. After each pick the red
+dashed curve should move closer to the measured one; where it still misses, a mode is missing.</p>
+<p><b>3 · Small bands.</b> A few modes at a time, with the band limits in the valleys, never on a peak. Picked modes stay
+when you move the band.</p>
+<p><b>4 · Pick from straight columns.</b> A real mode is a vertical column of green circles. Pick where the column has just
+settled, not at the very top: high orders also fit noise. No column? Raise the maximum order or narrow the band.</p>
+<p><b>5 · Close modes.</b> With several references, two CMIF curves peaking together mean two modes. Zoom in with
+Shift+drag and look for two columns side by side.</p>
+<p><b>6 · Doubtful mode?</b> Try a second method. A mode that both find, with similar damping, is most likely real.</p>
+<p><b>7 · Look at several responses</b> (◀ ▶), not only the best one. The valleys between the peaks should match
+too.</p>
+<p><b>8 · Keep both residuals on.</b> They stand for the modes outside the band.</p>
+<p><b>9 · Watch the MPC.</b> With light damping it should be close to 1. A low value points to noise, a poor pole or a close
+mode that was missed.</p>
+<p><b>10 · Refine last,</b> once every visible mode in the band is picked. If a mode then moves a lot, one is probably
+missing: unrefine and look again.</p>
+<p><b>11 · Damping needs resolution.</b> A peak is about 2·ζ·f wide (1 % at 100 Hz: 2 Hz). With fewer than about 5
+frequency lines across it, measure again with longer blocks.</p>"""
 TYPES = {"Auto (from units)": None, "Acceleration": 2, "Velocity": 1, "Displacement": 0}
 
 
@@ -174,6 +196,7 @@ class ModalFitTab(QWidget):
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)         # one pole fit and one refinement
         self._ref_job: Optional[_Job] = None
+        self._tips: Optional[QDialog] = None
         self._timer = QTimer(self, singleShot=True, interval=150)
         self._timer.timeout.connect(self._start_job)
 
@@ -226,7 +249,30 @@ class ModalFitTab(QWidget):
         self.b_labels.setToolTip("Change names, node IDs and directions of the responses and references")
         self.b_labels.clicked.connect(self._edit_labels)
         h.addWidget(self.b_labels)
+        self.b_tips = QPushButton("Tips/Tricks")
+        self.b_tips.setCheckable(True)
+        self.b_tips.setToolTip("Good practice for modal fitting. The window can stay open while you work.")
+        self.b_tips.toggled.connect(self._show_tips)
+        h.addWidget(self.b_tips)
         return h
+
+    def hideEvent(self, ev):
+        super().hideEvent(ev)
+        if not ev.spontaneous():                            # another tab, or the program closes (not minimised)
+            self.b_tips.setChecked(False)
+
+    def _show_tips(self, on: bool):
+        if self._tips is None:
+            self._tips = d = QDialog(self)
+            d.setWindowTitle("Tips for modal fitting")
+            text = QLabel(TIPS, wordWrap=True)
+            text.setFixedWidth(430)
+            QVBoxLayout(d).addWidget(text)
+            d.finished.connect(lambda: self.b_tips.setChecked(False))
+            d.adjustSize()
+            at = self.b_tips.mapToGlobal(self.b_tips.rect().bottomRight())
+            d.move(at.x() - d.width(), at.y() + 6)
+        self._tips.setVisible(on)
 
     def _spin(self, lo, hi, val, step=1.0, dec=None, suffix="", tip="", slot=None):
         s = QSpinBox() if dec is None else QDoubleSpinBox(decimals=dec)
@@ -562,6 +608,7 @@ class ModalFitTab(QWidget):
         if os.path.isfile(path):                        # a UFF file typed or pasted instead of a folder
             self.open_uff(path)
             return
+        path = os.path.abspath(path) if path else ""    # one name per data set, also in workspaces
         runs = [r for r in find_runs(path) if _has_frfs(r)]
         self.run_sel.blockSignals(True)
         self.run_sel.clear()
@@ -641,7 +688,7 @@ class ModalFitTab(QWidget):
     def _restore_settings(self, model: Dict, used: List[int]):
         """Widgets as they were when the modes were saved, without any calculation."""
         s, modes = model.get("settings", {}), model["modes"]
-        last = max(modes, key=lambda q: q["order"])
+        last = max(modes, key=lambda q: q["order"], default={"order": 0, "method": None})
         band = s.get("band_Hz") or modes[-1]["band_Hz"]
         combos = ((self.est, model["source"].get("estimator")), (self.frf_type, s.get("frf_type")),
                   (self.method, s.get("method") or last["method"]))
@@ -677,6 +724,7 @@ class ModalFitTab(QWidget):
 
     def _open(self, path: str):
         """Show a UFF file or a run folder."""
+        path = os.path.abspath(path)
         self.run_sel.blockSignals(True)
         if self.run_sel.findData(path) < 0:
             kind = ("point" if is_run(path) else "all points") if os.path.isdir(path) else "UFF"
@@ -723,7 +771,12 @@ class ModalFitTab(QWidget):
     def _set_data(self, key: str, data: modal.FRFData):
         self._stash_picks()
         self._key, self.data, self.poles = key, data, None
+        lab = self._labels.get(key)                     # the file may have changed since a workspace was saved
+        if lab and (len(lab[0]), len(lab[1])) != (len(data.responses), len(data.references)):
+            del self._labels[key]
         self.picks = self._stash.get(key, [])
+        if any(np.size(q["L"]) != len(data.references) for q in self.picks):
+            self._repick()
         cur = self.est.currentText()
         self.est.blockSignals(True)
         self.est.clear()
@@ -752,6 +805,21 @@ class ModalFitTab(QWidget):
         self._draw_poles()
         self._data_changed()
         self._zoom_band()
+
+    def _repick(self):
+        """Points were added to or removed from the folder: the modes stay, their participation is fitted anew."""
+        d, q, n = self.data, self.picks, len(self.picks)
+        units = [r["units"] for r in d.responses]
+        rows = [i for i, u in enumerate(units) if u == max(units, key=units.count)]
+        try:
+            L = modal.participation([x["f"] for x in q], [x["zeta"] for x in q], [x["band"] for x in q],
+                                    next(iter(d.H.values()))[rows], d.derivatives()[rows], d.freqs)
+            self.picks = [{**x, "L": v} for x, v in zip(q, L)]
+            note = f"The number of points has changed: the {n} picked mode(s) were kept."
+        except (ValueError, IndexError, np.linalg.LinAlgError):
+            self.picks = []
+            note = f"The points have changed: the {n} picked mode(s) do not fit any more."
+        d.note = f"{d.note} {note}".strip()
 
     def _fill_dofs(self):
         for combo, rows in ((self.resp_sel, self.data.responses), (self.ref_sel, self.data.references)):
@@ -1299,12 +1367,89 @@ class ModalFitTab(QWidget):
         if path:
             self.save_to(path)
 
+    def _settings(self) -> Dict:
+        return {"frf_type": self.frf_type.currentText(), "real_modes": self.shape_type.currentIndex() == 1,
+                "lower_residual": self.res_lo.isChecked(), "upper_residual": self.res_hi.isChecked(),
+                "band_Hz": list(self.band()), "method": self.method.currentText(), "max_order": self.max_order.value(),
+                "order_step": self.step.value(), "f_tolerance_percent": self.f_tol.value(),
+                "damping_tolerance_percent": self.z_tol.value(), "max_damping_percent": self.z_max.value()}
+
+    # ------------------------------------------------------------------ workspace
+    def _look(self) -> Dict:
+        return {"response": self.resp_sel, "reference": self.ref_sel, "indicator": self.mif_group,
+                "unstable": self.show_unstable}
+
+    def state(self) -> Dict:
+        """Everything to continue here: data sets with their labels and picked modes, settings and view."""
+        def pick(q):
+            return {**{k: q[k] for k in ("f", "f_pole", "zeta", "order", "method")}, "band": list(q["band"]),
+                    "L_re": np.real(q["L"]).tolist(), "L_im": np.imag(q["L"]).tolist(),
+                    "refined": list(q["refined"]) if q.get("refined") else None}
+        picks = {**self._stash, **({self._key: self.picks} if self._key else {})}
+        sets = [{"path": os.path.abspath(k), "picks": [pick(q) for q in picks.get(k, [])],
+                 "labels": [[dict(r) for r in x] for x in self._labels[k]] if k in self._labels else None,
+                 "saved_as": self._files.get(k, "")} for k in dict.fromkeys([*picks, *self._labels]) if k]
+        d = {"folder": self.folder.text(), "pending": self._pending, "sets": sets, "current": None,
+             "runs": [[self.run_sel.itemText(i), os.path.abspath(self.run_sel.itemData(i))]
+                      for i in range(self.run_sel.count())]}
+        if self.data is not None:
+            d["current"] = {"path": os.path.abspath(self._key), "estimator": self.est.currentText(),
+                            "used": [int(i) for i in self.idx], "settings": self._settings(),
+                            "diagram": self.stab.isChecked()}
+            d["look"] = {**values(self._look()), "mode": self.table.currentRow(), "range": self.p_mif.viewRange()[0]}
+        return d
+
+    def set_state(self, d: Dict):
+        """Replaces all data sets and picked modes. Raises ValueError if the current data cannot be read."""
+        self._stop_refine()
+        self.stab.setChecked(False)
+        self._key, self.picks, self._stash, self._labels, self._files = "", [], {}, {}, {}
+        self.folder.setText(d["folder"])
+        self._pending = d.get("pending", "")
+        self.run_sel.blockSignals(True)
+        self.run_sel.clear()
+        for text, path in d["runs"]:
+            if os.path.exists(path):
+                self.run_sel.addItem(text, path)
+        self.run_sel.setCurrentIndex(-1)
+        self.run_sel.blockSignals(False)
+        for s in d["sets"]:
+            k = s["path"]
+            self._stash[k] = [{**{x: q[x] for x in ("f", "f_pole", "zeta", "order", "method")}, "band": tuple(q["band"]),
+                               "L": np.array(q["L_re"]) + 1j * np.array(q["L_im"]),
+                               **({"refined": tuple(q["refined"])} if q["refined"] else {})} for q in s["picks"]]
+            if s["labels"]:
+                self._labels[k] = tuple(s["labels"])
+            if s["saved_as"]:
+                self._files[k] = s["saved_as"]
+        c = d["current"]
+        if c is None or not os.path.exists(c["path"]):
+            self._no_data("" if c is None else f"{c['path']} was not found.")
+            if c is None:
+                self._message("Choose a folder with measurement points, or drop a UFF file with FRFs or saved modes "
+                              "(.json) here.")
+            else:
+                raise ValueError(f"{c['path']} was not found.")
+            return
+        self._open(c["path"])
+        if self.data is None:
+            raise ValueError(f"{c['path']} could not be read.")
+        picks = self.picks
+        self._restore_settings({"settings": c["settings"], "modes": [], "source": {"estimator": c["estimator"]}},
+                               [i for i in c["used"] if i < len(self.data.responses)] or [0])
+        self.picks = []                                 # not fitted before everything is in place
+        self._data_changed()
+        self.picks = picks
+        look = d.get("look", {})
+        restore(self._look(), look)
+        self._draw_mif()
+        self._picks_changed(select=look.get("mode", 0))
+        self.stab.setChecked(c["diagram"])
+        if "range" in look:
+            self.p_mif.setXRange(*look["range"], padding=0)
+
     def save_to(self, path: str):
-        settings = {"frf_type": self.frf_type.currentText(), "real_modes": self.shape_type.currentIndex() == 1,
-                    "lower_residual": self.res_lo.isChecked(), "upper_residual": self.res_hi.isChecked(),
-                    "band_Hz": list(self.band()), "method": self.method.currentText(), "max_order": self.max_order.value(),
-                    "order_step": self.step.value(), "f_tolerance_percent": self.f_tol.value(),
-                    "damping_tolerance_percent": self.z_tol.value(), "max_damping_percent": self.z_max.value()}
+        settings = self._settings()
         try:
             files = modal.save_model(path, self.data, self.idx, self.est.currentText(), self.fit, self.picks, settings,
                                      self._key)

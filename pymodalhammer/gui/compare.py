@@ -14,6 +14,7 @@ so in a roving-hammer test each curve is one hammer point."""
 
 from __future__ import annotations
 
+import os
 from typing import Dict, List
 
 import numpy as np
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 
 from ..results import amplitude_spectra, find_runs, frf_table, scan_run, time_records
 from .colors import C
+from .widget_state import restore, values
 from .plots import export_dialog
 
 
@@ -140,6 +142,27 @@ class CompareTab(QWidget):
         lay = QVBoxLayout(self)
         lay.addWidget(split)
         self._refresh_items()                      # show only the options of the current view
+
+    # ------------------------------------------------------------------ workspace
+    def _look(self) -> dict:
+        return {"quantity": self.qty, "estimator": self.est, "tdms": self.tdms, "hits": self.hitsel, "number": self.hitnum,
+                "normalised": self.norm, "windowed": self.twin, "zoom": self.tzoom, "db": self.db}
+
+    def state(self) -> dict:
+        items = [self.list.item(i) for i in range(self.list.count())]
+        return {"runs": [[os.path.abspath(x.data(Qt.UserRole)), x.checkState() == Qt.Checked] for x in items],
+                "look": values({**self._look(), "channel": self.item})}
+
+    def set_state(self, d: dict):
+        self.list.blockSignals(True)
+        self.list.clear()
+        for path, on in d["runs"]:
+            if os.path.isdir(path):
+                self._add_item(path, on)
+        self.list.blockSignals(False)
+        restore(self._look(), d["look"], quiet=True)
+        self._refresh_items()
+        restore({"channel": self.item}, d["look"])
 
     # ------------------------------------------------------------------ runs
     def set_runs(self, folders: List[str]):

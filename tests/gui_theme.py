@@ -89,12 +89,14 @@ assert theme.current() == "light" and not w.act_dark.isChecked()
 w.act_sim.setChecked(True)
 cfg = default_config()
 cfg.save.folder = tempfile.mkdtemp(prefix="hammer_theme_")
-cfg.acq.n_averages = 4
+cfg.acq.n_averages = 8                                 # more hits than fit into the loop below
 cfg.acq.settle_s = 0.3
 w.apply_config(cfg)
 w.start_measurement()
 wait(lambda: w.session is not None and len(w.session.hits) >= 2, 60, "two hits")
 
+w.meas.mif_sel.setCurrentText("CMIF")
+w.meas.coh_cb.setChecked(True)
 # ---- switch while measuring, on every view of the Measurement tab
 for tab in range(3):
     w.meas.right_tabs.setCurrentIndex(tab)

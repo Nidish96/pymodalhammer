@@ -129,12 +129,15 @@ class DualAxisPlot(pg.PlotWidget):
 
 
 class FRFStack(QWidget):
-    """Coherence (top), FRF magnitude (middle), phase (bottom), x-linked, frequency in Hz."""
+    """Coherence (top), FRF magnitude (middle), phase (bottom), x-linked, frequency in Hz. Optional: a mode
+    indicator function below the coherence, and the coherence of all responses together."""
 
     def __init__(self, parent=None):
         from PySide6.QtWidgets import QSplitter, QVBoxLayout
         super().__init__(parent)
         self.p_coh, self.p_mag, self.p_ph = pg.PlotWidget(), pg.PlotWidget(), pg.PlotWidget()
+        self.p_mif = pg.PlotWidget()
+        self.p_mif.hide()
         self.p_mag.setLogMode(y=True)
         self.p_mag.setLabel("left", "|H|")
         self.p_ph.setLabel("left", "Phase", "°")
@@ -142,28 +145,33 @@ class FRFStack(QWidget):
         self.p_coh.setLabel("left", "Coherence γ²")
         self.p_coh.setYRange(0, 1.05)
         self.p_ph.setLabel("bottom", "Frequency", "Hz")
-        for p in (self.p_coh, self.p_mag, self.p_ph):
+        for p in (self.p_coh, self.p_mif, self.p_mag, self.p_ph):
             p.showGrid(x=True, y=True, alpha=0.3)
+            p.getAxis("left").setWidth(64)              # equal widths keep the frequency axes aligned
             p.getAxis("bottom").enableAutoSIPrefix(False)
             if p is not self.p_mag:       # log |H| axis keeps pyqtgraph's own tick labelling
                 p.getAxis("left").enableAutoSIPrefix(False)
         self.p_ph.setXLink(self.p_mag)
         self.p_coh.setXLink(self.p_mag)
+        self.p_mif.setXLink(self.p_mag)
         self.legend = self.p_mag.addLegend(offset=(-10, 10))
         self.mag = {k: self.p_mag.plot(pen=pg.mkPen(c, width=1.5), name=k) for k, c in C.est.items()}
         self.ph = {k: self.p_ph.plot(pen=pg.mkPen(c, width=1.2)) for k, c in C.est.items()}
+        self.mif = {k: self.p_mif.plot(pen=pg.mkPen(c, width=1.5)) for k, c in C.est.items()}
+        self.coh_low = self.p_coh.plot(pen=pg.mkPen(C.gray, width=1))
         self.coh = self.p_coh.plot(pen=pg.mkPen(C.purple, width=1.5))
+        self.coh_all = self.p_coh.plot(pen=pg.mkPen(C.ink, width=2.5))
         self.band_lines = []
-        for p in (self.p_coh, self.p_mag, self.p_ph):
+        for p in (self.p_coh, self.p_mif, self.p_mag, self.p_ph):
             for _ in range(2):
                 ln = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen(C.muted, style=Qt.DashLine))
                 ln.setVisible(False)
                 p.addItem(ln)
                 self.band_lines.append(ln)
         split = QSplitter(Qt.Vertical)
-        for p in (self.p_coh, self.p_mag, self.p_ph):
+        for p in (self.p_coh, self.p_mif, self.p_mag, self.p_ph):
             split.addWidget(p)
-        split.setSizes([140, 300, 160])
+        split.setSizes([140, 150, 300, 160])
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(split)
@@ -192,6 +200,29 @@ class FRFStack(QWidget):
             self.coh.setData(f, coh)
         self.p_mag.setLabel("left", mag_label)
 
+    def set_mif(self, f, curves: Optional[dict], label: str = "", log: bool = False):
+        """Mode indicator function, {'H1': values, ...}. curves None: hide the plot."""
+        self.p_mif.setVisible(curves is not None)
+        for p in (self.p_coh, self.p_mif):              # four plots: room for the curves
+            p.getAxis("bottom").setStyle(showValues=curves is None)
+        for k, c in self.mif.items():
+            y = (curves or {}).get(k)
+            c.setData([], []) if y is None else c.setData(f, y)
+        if curves is None:
+            return
+        self.p_mif.setLabel("left", label)
+        self.p_mif.setLogMode(y=log)
+        self.p_mif.getAxis("left").enableAutoSIPrefix(False)
+        if log:
+            self.p_mif.enableAutoRange(axis="y")
+        else:
+            self.p_mif.setYRange(0, 1.05)
+
+    def set_combined(self, f, combined=None, lowest=None):
+        """Coherence of all responses together and the lowest one; None: hide."""
+        for c, y in ((self.coh_all, combined), (self.coh_low, lowest)):
+            c.setData([], []) if y is None else c.setData(f, y)
+
     def show_aux(self, on: bool):
         """Show/hide the quality (coherence/η) and phase plots, e.g. for amplitude spectra."""
         self.p_coh.setVisible(on)
@@ -204,7 +235,7 @@ class FRFStack(QWidget):
 
     def set_points(self, on: bool):
         """Show markers (stepped sine: one value per measured frequency)."""
-        for k, c in list(self.mag.items()) + list(self.ph.items()):
+        for k, c in [*self.mag.items(), *self.ph.items(), *self.mif.items()]:
             c.setSymbol("o" if on else None)
             c.setSymbolSize(5)
             c.setSymbolBrush(C.est[k])
@@ -216,6 +247,9 @@ class FRFStack(QWidget):
 
     def clear(self):
         self.set_frf([], {}, None)
+        self.set_combined([])
+        for c in self.mif.values():
+            c.setData([], [])
 
 
 # ----------------------------------------------------------------------------- image export
