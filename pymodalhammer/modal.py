@@ -82,6 +82,15 @@ _SPEC_DERIV = {8: 0, 11: 1, 12: 2}        # UFF 58 specific data type: displacem
 _FORCE = {"N": 1.0, "kN": 1e3, "lbf": 4.4482216152605}
 
 
+def derivative(units: str, sensor_type: str) -> int:
+    """0/1/2 for a displacement, velocity or acceleration (0 for anything else)."""
+    return _UNITS[units][0] if units in _UNITS else 2 if sensor_type.startswith("Accel") else 0
+
+
+def is_force(units: str, sensor_type: str) -> bool:
+    return units in _FORCE or sensor_type.startswith("Force")
+
+
 # ============================================================================= FRF data sets
 @dataclass
 class FRFData:
@@ -107,7 +116,7 @@ class FRFData:
                 if d is not None and override is not None:
                     d = override
             if d is None:
-                d = 2 if r["sensor_type"].startswith("Accel") else 0
+                d = derivative(r["units"], r["sensor_type"])
             elif override is not None and r["units"] in _UNITS:
                 d = override
             if override is not None and r["sensor_type"] in ("Voltage", "Custom"):
@@ -377,10 +386,23 @@ def balance(H: np.ndarray, units: Sequence[str]) -> np.ndarray:
     indicator functions and the pole fit only because of its units. One unit: H unchanged."""
     if len(set(units)) < 2:
         return H
-    H, u = H.copy(), np.array(units)
-    for x in set(units):
-        H[u == x] /= np.sqrt(np.mean(np.abs(H[u == x]) ** 2)) or 1.0
-    return H
+    return H * unit_scales(H, units)[:, None, None]
+
+
+def unit_scales(H: np.ndarray, units: Sequence[str]) -> np.ndarray:
+    """Factor per response for balance()."""
+    s, u = np.ones(len(H)), np.array(units)
+    if len(set(units)) > 1:
+        for x in set(units):
+            s[u == x] = 1 / (np.sqrt(np.mean(np.abs(H[u == x]) ** 2)) or 1.0)
+    return s
+
+
+def combined_coherence(H1: np.ndarray, H2: np.ndarray, coherence: np.ndarray) -> np.ndarray:
+    """One coherence for all responses to one reference, (n_resp, nf) -> (nf,): the share of the total response
+    power that the reference explains, sum(Gyy γ²) / sum(Gyy). An antiresonance of one response hardly matters."""
+    power = np.abs(H1) * np.abs(H2)                                 # Gyy / Gxx
+    return np.sum(power * coherence, axis=0) / (np.sum(power, axis=0) + 1e-300)
 
 
 # ============================================================================= mode indicators
@@ -1163,6 +1185,20 @@ def restore(model: Dict, data: FRFData) -> List[int]:
     return used
 
 
+def participation(f, zeta, bands: Sequence[tuple], H: np.ndarray, deriv: np.ndarray, freqs: np.ndarray) -> np.ndarray:
+    """(n_modes, n_ref): participation factors of known poles, fitted to H. For poles picked with other references."""
+    f, zeta = np.asarray(f, float), np.asarray(zeta, float)
+    L = np.zeros((f.size, H.shape[1]), complex)
+    p = 2 * np.pi * f * (-zeta + 1j * np.sqrt(1 - zeta ** 2))
+    w = 2 * np.pi * freqs
+    acc = H * (1j * np.where(w > 0, w, 1)) ** (2 - deriv[:, None, None])
+    for lo, hi in merge_bands(bands):
+        m = np.array([lo <= a and b <= hi for a, b in bands])
+        sel = (freqs >= lo) & (freqs <= hi)
+        L[m] = _participation(acc[..., sel], w[sel], p[m])
+    return L
+
+
 def saved_picks(model: Dict, H: np.ndarray, deriv: np.ndarray, freqs: np.ndarray, references: List[Dict]) -> List[Dict]:
     """The picked poles of a saved modal model (see restore), to continue the fit. H: of the fitted responses."""
     ni, modes = H.shape[1], model["modes"]
@@ -1174,14 +1210,7 @@ def saved_picks(model: Dict, H: np.ndarray, deriv: np.ndarray, freqs: np.ndarray
     elif len(hammer) == ni:                                    # the shapes at the references are L, see _scale
         L = _unit_rows(model["shapes"][hammer].T * np.array([sign(r) * _FORCE.get(r["units"], 1.0) for r in references]))
     else:                                                      # version 2, several shakers: fit L again
-        L = np.zeros((len(modes), ni), complex)
-        p = 2 * np.pi * model["f"] * (-model["zeta"] + 1j * np.sqrt(1 - model["zeta"] ** 2))
-        w = 2 * np.pi * freqs
-        acc = H * (1j * w) ** (2 - deriv[:, None, None])
-        for lo, hi in merge_bands([tuple(q["band_Hz"]) for q in modes]):
-            m = np.array([lo <= q["band_Hz"][0] and q["band_Hz"][1] <= hi for q in modes])
-            sel = (freqs >= lo) & (freqs <= hi)
-            L[m] = _participation(acc[..., sel], w[sel], p[m])
+        L = participation(model["f"], model["zeta"], [tuple(q["band_Hz"]) for q in modes], H, deriv, freqs)
     out = []
     for q, x in zip(modes, L.reshape(len(modes), ni)):
         d = {"f": q["frequency_Hz"], "zeta": q["damping_ratio"], "f_pole": q.get("picked_Hz", q["frequency_Hz"]), "L": x,

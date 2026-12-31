@@ -16,6 +16,10 @@ terms in the AutoMAC of Φ_s. Methods:
 - QR: pivoted QR decomposition of Φᵀ: C. Schedlinski and M. Link, IMAC XIV (1996).
 - MinMAC: add the sensor that gives the smallest off-diagonal AutoMAC term: T. G. Carne and C. R. Dohrmann,
   IMAC XIII (1995).
+
+Inputs are rated by the optimum driving point (ODP) of Imamovic's thesis, the product of the motions of all target
+modes at the input; see also G. Pasch et al., J. Vib. Control 29 (2023), doi 10.1177/10775463211064699. Here every
+motion is relative to the largest one of its mode, and the n-th root of the product makes it a percentage.
 """
 
 from __future__ import annotations
@@ -340,9 +344,18 @@ def excitation(phi: np.ndarray, peak: np.ndarray, drives: Sequence[Drive], norma
     return np.array([np.abs(phi[:, d.node] @ drive_axis(d, normals[d.node])) / peak for d in drives])
 
 
+FLOOR = 0.01                            # motions below this count as this much in the score
+
+
+def score(e: np.ndarray) -> np.ndarray:
+    """Geometric mean over the modes (axis 0) of their excitation 0…1. A poorly excited mode lowers it, but does not
+    decide alone; the ranking does not depend on how the single modes are scaled."""
+    return np.exp(np.log(np.maximum(e, FLOOR)).mean(axis=0))
+
+
 def drive_map(phi: np.ndarray, peak: np.ndarray, direction: Drive, others: np.ndarray, normals: np.ndarray) -> np.ndarray:
-    """For an input in this direction at every node: how well the weakest mode is excited, 0…1, together with
-    the other inputs (their excitation())."""
+    """score() of an input in this direction at every node, together with the other inputs (their excitation());
+    every mode counts with its best input."""
     if direction.direction.endswith(NORMAL):
         v = np.abs(np.einsum("mnd,nd->mn", phi, normals))
     else:
@@ -350,7 +363,7 @@ def drive_map(phi: np.ndarray, peak: np.ndarray, direction: Drive, others: np.nd
     v = v / peak[:, None]
     if len(others):
         v = np.maximum(v, others.max(axis=0)[:, None])
-    return v.min(axis=0)
+    return score(v)
 
 
 def drive_point(spots: Sequence[Spot], d: Drive, normals: np.ndarray) -> bool:

@@ -20,6 +20,14 @@
   status bar; switches everything in place, also during a measurement; the choice is remembered.
 - The look follows pymodalshaker: same colours, buttons, page background and status bar; a badge on
   the Measurement tab shows the current point, one in the Data Viewer the kind of run; Help → About.
+- Workspaces (File menu, =.pmhw=): the state of all tabs in one file, including the hits of a point that is
+  not saved yet, to continue later.
+- Measurement, FRF page: mode indicator function (CMIF, QMIF, MMIF, NMIF) and combined coherence of all
+  responses, updated with every hit.
+- Modal Fitting: tips and tricks; picked modes stay when points are added to the folder.
+- Mode Shapes: column /Input/ (how well the hammer points excite each FE mode) and Select menu entries for it.
+- Sensor placement: /Top 10 %/ marks the best nodes; labelled colour bars; inputs are rated by the geometric
+  mean over all modes (optimum driving point) instead of the weakest mode.
 
 * 0.1.0b1 — first beta (November 2026)
 First public release of pymodalhammer under the GNU GPL v3 or later.

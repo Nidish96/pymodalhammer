@@ -32,6 +32,7 @@ from ..results import Run, find_runs, frf_table, load_hits, recompute, scan_run
 from .compare import CompareTab
 from .colors import SOLID, C
 from .plots import FRFStack, export_dialog, status_color
+from .widget_state import restore, values
 
 SRC_TICKED = "Recomputed from the ticked hits (TDMS)"
 SRC_STORED = "Stored UFF files"
@@ -247,6 +248,61 @@ class ViewerTab(QWidget):
         self.hit_panel.setVisible(self.tabs.widget(i) is not self.compare)   # Compare has its own run list
         self._draw()
 
+    # ------------------------------------------------------------------ workspace
+    def _windows(self) -> dict:
+        return {"force": self.rp_fwin, "width": self.rp_fw, "taper": self.rp_ft, "response": self.rp_rwin, "end": self.rp_end}
+
+    def _look(self) -> dict:
+        """In the order in which they depend on each other."""
+        return {**{f"est_{k}": cb for k, cb in self.est_cb.items()}, "source": self.src, "response": self.resp,
+                "a": self.ch_a, "b": self.ch_b, "windows": self.t_win, "trigger": self.t_trig, "spectrum": self.sp_ch,
+                "windowed": self.sp_win, "db": self.sp_db, "page": self.tabs}
+
+    def state(self) -> dict:
+        ok = self.run is not None and self.run.ok
+        return {"folder": self.folder.text(), "run": os.path.abspath(self.run.folder) if ok else "",
+                "ticked": self._ticked() if ok else [], "windows": values(self._windows()) if ok and self._acq else None,
+                "compare": self.compare.state(), "look": {**values(self._look()), "hit": self.hits.currentRow()}}
+
+    def set_state(self, d: dict):
+        self.folder.setText(d["folder"])
+        found = bool(d["run"]) and os.path.isdir(d["run"])
+        self._clear()
+        if found:
+            self.rescan(select=d["run"])
+            if self.run is not None and self.run.ok:
+                self.hits.blockSignals(True)
+                for i in range(self.hits.count()):
+                    it = self.hits.item(i)
+                    it.setCheckState(Qt.Checked if it.data(Qt.UserRole) in d["ticked"] else Qt.Unchecked)
+                self.hits.blockSignals(False)
+                self._res = None
+                if d["windows"]:
+                    restore(self._windows(), d["windows"], quiet=True)
+                    self._apply_windows()
+        self.compare.set_state(d["compare"])
+        look = d["look"]
+        restore(self._look(), look)
+        if 0 <= look.get("hit", -1) < self.hits.count():
+            self.hits.setCurrentRow(look["hit"])
+        self._draw()
+        if d["run"] and not found:
+            raise ValueError(f"{d['run']} was not found.")
+
+    def _clear(self):
+        """As before the first run was opened."""
+        self.run = self._res = self._acq = None
+        for x in (self.run_sel, self.hits, self.resp, self.ch_a, self.ch_b, self.sp_ch):
+            x.blockSignals(True)
+            x.clear()
+            x.blockSignals(False)
+        self.frf.clear()
+        for p in (self.p_ta, self.p_tb, self.p_sp):
+            p.clear()
+        self.frf_info.setText("")
+        self.rp_info.setText("")
+        self.summary.setText("Choose a folder to view saved results.")
+
     # ------------------------------------------------------------------ folders
     def _browse(self):
         d = QFileDialog.getExistingDirectory(self, "Run folder (or folder of runs)", self.folder.text() or os.getcwd())
@@ -272,6 +328,8 @@ class ViewerTab(QWidget):
                                  "setup.json).</span>")
             return
         i = self.run_sel.findData(select) if select else self.run_sel.count() - 1
+        if i < 0:                                       # the same folder, written in another way
+            i = next((k for k, r in enumerate(runs) if os.path.abspath(r) == os.path.abspath(select)), 0)
         self.run_sel.setCurrentIndex(max(i, 0))
         self._load_run()
 

@@ -17,8 +17,10 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
+import pyqtgraph as pg
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QCursor, QFont, QImage, QMatrix4x4, QOffscreenSurface, QOpenGLContext, QPainter, QPen)
+from PySide6.QtGui import (QColor, QCursor, QFont, QImage, QLinearGradient, QMatrix4x4, QOffscreenSurface, QOpenGLContext,
+                           QPainter, QPen)
 from PySide6.QtOpenGL import (QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat, QOpenGLShader,
                                QOpenGLShaderProgram, QOpenGLVertexArrayObject)
 from PySide6.QtWidgets import QWidget
@@ -117,6 +119,7 @@ class View3D(QWidget):
         self._dead: List[QOpenGLBuffer] = []
         self.labels: List[Tuple[np.ndarray, Optional[np.ndarray], str, str]] = []   # position, disp, text, colour name
         self.text = ""                                                  # top left
+        self.bar: Optional[Tuple[str, List[str]]] = None                # colour bar: title, labels from low to high
         self.empty = ""                                                 # centred, when there is nothing to show
         self.pick_points = np.zeros((0, 3))
         self.pick_tris = np.zeros((0, 3), int)                          # hide the points behind them
@@ -154,7 +157,14 @@ class View3D(QWidget):
     def clear(self):
         for name in list(self.layers):
             self.set_layer(name, 0)
-        self.labels = []
+        self.labels, self.bar = [], None
+
+    def camera(self) -> dict:
+        return {"rot": self.rot.tolist(), "zoom": float(self.zoom), "shift": np.asarray(self.shift).tolist()}
+
+    def set_camera(self, c: dict):
+        self.rot, self.zoom, self.shift = np.array(c["rot"], float), float(c["zoom"]), np.array(c["shift"], float)
+        self.update()
 
     def set_bounds(self, points: np.ndarray):
         if len(points):
@@ -380,6 +390,8 @@ class View3D(QWidget):
         if self.text:
             q.setPen(fg)
             q.drawText(QRectF(self.rect()).adjusted(12, 10, -12, -10), Qt.AlignTop | Qt.AlignLeft, self.text)
+        if self.bar is not None:
+            self._paint_bar(q, *self.bar)
         if self.rubber is not None:                                     # the line being drawn
             x, y, _ = self.project(self.rubber[None])[0]
             q.setPen(QPen(QColor(C.red), 2, Qt.DashLine))
@@ -392,6 +404,34 @@ class View3D(QWidget):
             end = o + QPointF(v[0], -v[1]) * 26
             q.drawLine(o, end)
             q.drawText(QRectF(end.x() + 7 * v[0] - 8, end.y() - 7 * v[1] - 8, 16, 16), Qt.AlignCenter, "XYZ"[k])
+
+    def _paint_bar(self, q: QPainter, title: str, labels: List[str]):
+        """Viridis colour bar at the right edge, its title along the side."""
+        fm = q.fontMetrics()
+        wide, line = max(fm.horizontalAdvance(t) for t in labels), fm.height()
+        h = min(260.0, self.height() - 100.0)
+        flags = Qt.AlignCenter | Qt.TextWordWrap
+        long = fm.boundingRect(0, 0, int(h) + 40, 1000, int(flags), title).height()
+        box = QRectF(self.width() - wide - long - 42, (self.height() - h) / 2 - line, wide + long + 34, h + 2 * line)
+        back = QColor(C.plot_bg)
+        back.setAlpha(215)                                              # readable over a zoomed model
+        q.fillRect(box, back)
+        bar = QRectF(box.left() + 8, box.top() + line, 14, h)
+        fade = QLinearGradient(bar.bottomLeft(), bar.topLeft())
+        for k, c in enumerate(pg.colormap.get("viridis").getLookupTable(nPts=17)):
+            fade.setColorAt(k / 16, QColor(*(int(x) for x in c[:3])))
+        q.fillRect(bar, fade)
+        q.setPen(QColor(C.plot_fg))
+        q.drawRect(bar)
+        for k, t in enumerate(labels):
+            y = bar.bottom() - h * k / (len(labels) - 1)
+            q.drawLine(QPointF(bar.right(), y), QPointF(bar.right() + 4, y))
+            q.drawText(QRectF(bar.right() + 7, y - line / 2, wide + 2, line), Qt.AlignVCenter | Qt.AlignLeft, t)
+        q.save()
+        q.translate(box.right() - long / 2, box.center().y())
+        q.rotate(-90)
+        q.drawText(QRectF(-h / 2 - 20, -long / 2, h + 40, long), flags, title)
+        q.restore()
 
     # ------------------------------------------------------------------ mouse
     def mousePressEvent(self, ev):

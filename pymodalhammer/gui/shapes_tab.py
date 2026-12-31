@@ -24,11 +24,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QMenu, QMessageBox, QPushButton, QSlider, QSplitter, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
-from .. import fe, modal, nodelist
+from .. import fe, modal, nodelist, placement
 from . import view3d
 from .colors import C
 from .modal_fit import _Cancelled, _FillButton, _Job
 from .sensor_table import History, SensorTable, keep_scroll
+from .widget_state import restore, values
 from .view3d import LINES, POINTS, TRIANGLES, View3D, arrow, arrow_label
 
 NODE, FE, AXES, FLIP, X = 0, 1, 2, 3, 4                         # columns of the sensor table
@@ -82,6 +83,10 @@ class ModeShapesTab(QWidget):
         self.test: Optional[fe.TestShapes] = None
         self.exp: Optional[fe.Expansion] = None
         self.basis: List[int] = []
+        self._excited: Optional[np.ndarray] = None      # 0…1 per FE mode, by the best input
+        self._peak = (None, None)                       # mode shapes and their largest motions
+        self._inputs: List[tuple] = []
+        self._forces: List[tuple] = []
         self._auto = True                               # the basis follows the number of measured directions
         self._gram = self._normals = self._mac = None
         self._axes: List[Optional[np.ndarray]] = []
@@ -92,7 +97,8 @@ class ModeShapesTab(QWidget):
         self._geometry_note = ""
         self._seen = None                               # the modes shown at present
         self._job: Optional[_Job] = None
-        self._then = None
+        self._then = self._failed = None
+        self._camera: Optional[Dict] = None             # of a workspace, until the view exists
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self.history = History()
@@ -211,7 +217,7 @@ class ModeShapesTab(QWidget):
         self.faces.setToolTip("Surfaces between test nodes, for the drawing and for the outward normals")
         self.inputs = QLineEdit()
         self.inputs.setToolTip("Where the shaker or hammer acts: test node and local axis, like 1-X, or a global direction,\n"
-                               "like 5(0, 0, -1); several with commas. Empty: the references of the\nmeasurement, if there are at most three.")
+                               "like 5(0, 0, -1); several with commas. Empty: the references of the\nmeasurement (drawn as arrows if there are at most three).")
         self.inputs.editingFinished.connect(lambda: self._everything())
         self.b_input = QPushButton("✎ Click")
         self.b_input.setCheckable(True)
@@ -240,7 +246,8 @@ class ModeShapesTab(QWidget):
         for c, tip in ((2, "How well the expansion reproduces the measured shape at the sensors (MAC, 1 = exactly)"),
                        (3, "FE mode most similar to the expanded shape"), (4, "MAC of the expanded shape with that FE mode")):
             self.t_test.horizontalHeaderItem(c).setToolTip(tip)
-        self.t_fe = self._table(["FE", "f (Hz)"])
+        self.t_fe = self._table(["FE", "f (Hz)", "Input"])
+        self.t_fe.setColumnHidden(2, True)
         self.t_fe.setToolTip("Ticked FE modes are the basis of the expansion")
         for t in (self.t_test, self.t_fe):
             t.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -260,6 +267,13 @@ class ModeShapesTab(QWidget):
         m.addAction("All elastic modes", lambda: self._set_basis(
             range(fe.rigid_body_modes(self.model.freqs), len(self.model.freqs))))
         m.addAction("All", lambda: self._set_basis(range(len(self.model.freqs))))
+        self.a_excited = [
+            m.addAction(f"Excited by the inputs (≥ {100 * placement.WEAK:.0f} %)", lambda: self._set_basis(
+                k for k in range(fe.rigid_body_modes(self.model.freqs), len(self._excited))
+                if self._excited[k] >= placement.WEAK)),
+            m.addAction(f"Untick hardly excited modes (< {100 * placement.WEAK:.0f} %)", lambda: self._set_basis(
+                k for k in self.basis if self._excited[k] >= placement.WEAK))]
+        self.a_excited[0].setToolTip("All elastic modes that the inputs excite, see the column Input")
         m.addAction("None", lambda: self._set_basis([]))
         m.addAction("Invert", lambda: self._set_basis(set(range(len(self.model.freqs))) - set(self.basis)))
         self.fe_modes = QWidget()
@@ -444,6 +458,9 @@ class ModeShapesTab(QWidget):
         self.t_sens.install_view(self.view)
         self.view_lay.addWidget(self.view)
         self._bounds()
+        if self._camera:
+            self.view.set_camera(self._camera)
+            self._camera = None
         self._draw()
 
     def dragEnterEvent(self, ev):
@@ -472,9 +489,9 @@ class ModeShapesTab(QWidget):
         if p:
             self.open_fe(p)
 
-    def _run(self, fn, then, saving: bool = False):
-        """fn(progress=...) in the background, then then(result). saving: a file is written, not read."""
-        self._then, self._saving = then, saving
+    def _run(self, fn, then, saving: bool = False, failed=None):
+        """fn(progress=...) in the background, then then(result), or failed(). saving: a file is written, not read."""
+        self._then, self._saving, self._failed = then, saving, failed
         self._job = _Job(fn, {})
         button = self.b_save if saving else self.b_fe
         self._job.signals.progress.connect(button.set_progress)
@@ -501,6 +518,8 @@ class ModeShapesTab(QWidget):
                 QMessageBox.warning(self, "Save", f"Not saved: {res}")
             else:
                 QMessageBox.warning(self.window(), "FE result", f"The file could not be read.\n\n{res}")
+            if self._failed is not None:
+                self._failed()
             return
         self._then(res)
 
@@ -659,6 +678,72 @@ class ModeShapesTab(QWidget):
                 "surface_only": bool(m is not None and m.kept is not None),
                 "sensors": [dict(vars(s)) for s in self.sensors], "lines": self.lines.text(),
                 "faces": self.faces.text(), "inputs": self.inputs.text(), "fe_modes": None if self._auto else [k + 1 for k in self.basis]}
+
+    # ------------------------------------------------------------------ workspace
+    def _look_widgets(self) -> Dict:
+        return {"play": self.b_play, "amplitude": self.amp, "mesh": self.edges, "mac": self.b_mac, "mac_kind": self.mac_kind}
+
+    def state(self) -> Dict:
+        m = self.model
+        return {"geometry": self.geometry(), "modes_file": m.modes_path if m is not None else "",
+                "field": m.fieldname if m is not None else "", "normals_as_mesh": self.a_as_mesh.isChecked(),
+                "saved_modes": os.path.abspath(self.saved["path"]) if self.saved is not None else "",
+                "look": {**values(self._look_widgets()), "display": self.display.checkedId(),
+                         "test_mode": self.t_test.currentRow(), "fe_mode": self.t_fe.currentRow(),
+                         "camera": self.view.camera() if self.view is not None else self._camera}}
+
+    def set_state(self, d: Dict, then):
+        """Replaces model, sensors and test modes; then() once the FE model is read, which happens in the background.
+        Raises an exception if this cannot be restored."""
+        g = d["geometry"]
+        [fe.Sensor(**s) for s in g["sensors"]]          # raises before anything is changed
+        self.a_as_mesh.blockSignals(True)
+        self.a_as_mesh.setChecked(d["normals_as_mesh"])
+        self.a_as_mesh.blockSignals(False)
+        path, extra = g.get("fe_file"), d["modes_file"]
+        self.saved = None
+        problem = ""
+        if d["saved_modes"]:
+            try:
+                self.saved = {**modal.load_model(d["saved_modes"]), "path": d["saved_modes"]}
+            except (OSError, ValueError, KeyError, TypeError):
+                problem = f"The test modes {d['saved_modes']} could not be read."
+        self._seen = self.saved if self.saved is not None else self.source.fit
+
+        def finish(*_):
+            self._restore_look(d.get("look", {}))
+            then()
+        if path and not os.path.isfile(path):           # the sensors have no place without it
+            problem = f"{path} was not found."
+            g = {"sensors": []}
+            path = ""
+        if not path:
+            self._open_geometry({**g, "fe_file": None}, "")
+            finish()
+        else:
+            def read(progress):
+                m = fe.read_med(path, progress)
+                file = extra if extra and os.path.isfile(extra) else m.path
+                if d["field"] and (os.path.abspath(file) != os.path.abspath(m.path) or d["field"] != m.fieldname):
+                    fe.read_med_modes(file, m, d["field"], progress)
+                return m
+            self._run(read, lambda m: (self._loaded(m, g), finish()), failed=then)
+        if problem:
+            raise ValueError(problem)
+
+    def _restore_look(self, look: Dict):
+        restore(self._look_widgets(), look)
+        for t, k in ((self.t_test, "test_mode"), (self.t_fe, "fe_mode")):
+            if 0 <= look.get(k, -1) < t.rowCount():
+                t.blockSignals(True)
+                t.selectRow(look[k])
+                t.blockSignals(False)
+        self._show(look.get("display", GEOMETRY))
+        if look.get("camera"):
+            if self.view is not None:
+                self.view.set_camera(look["camera"])
+            else:
+                self._camera = look["camera"]
 
     def _save_geometry(self):
         p, _ = QFileDialog.getSaveFileName(self, "Save geometry", os.path.join(self._dir(), "geometry.json"),
@@ -1177,14 +1262,17 @@ class ModeShapesTab(QWidget):
         refs = (q.get("references", []) if isinstance(q, dict) else q.references) if q is not None else []
         out = [(int(r["node"]), ("-" if r["direction"][0] == "-" else "+") + r["direction"][-1]) for r in refs
                if str(r.get("direction", ""))[-1:] in tuple("XYZ")]
-        out = list(dict.fromkeys(out))
-        return out if len(out) <= 3 else []             # not the points of a roving hammer
+        return list(dict.fromkeys(out))
 
     def _find_inputs(self) -> str:
-        """self._inputs: [(row of the sensor, global unit vector)]. Returns what is wrong."""
+        """self._inputs: [(row of the sensor, global unit vector)], to show and save. self._forces: the same, but also
+        with many references, like the points of a roving hammer. Returns what is wrong."""
         self._inputs, lost, bare = [], [], []
+        self._forces = []
         refs = self._references()
-        self.inputs.setPlaceholderText(f"{fe.format_inputs(refs)} (measured)" if refs else "1-X, 5+Z")
+        few = len(refs) <= 3
+        self.inputs.setPlaceholderText("1-X, 5+Z" if not refs else f"{fe.format_inputs(refs)} (measured)" if few else
+                                       f"{len(refs)} references (measured)")
         try:
             wanted = fe.parse_inputs(self.inputs.text())
         except ValueError as e:
@@ -1194,9 +1282,11 @@ class ModeShapesTab(QWidget):
             k = at.get(n)
             v = None if k is None else fe.input_axis(d, self._axes[k])
             if v is not None:
-                self._inputs.append((k, v))
+                self._forces.append((k, v))
             elif wanted:
                 (lost if k is None else bare).append(n)
+        if wanted or few:
+            self._inputs = self._forces
         return (f" Input at node {', '.join(map(str, lost))} without a place." if lost else "") + \
             (f" Input at node {', '.join(map(str, bare))} without local axes." if bare else "")
 
@@ -1395,6 +1485,18 @@ class ModeShapesTab(QWidget):
         self._draw_mac()
         self._draw()
 
+    def _excitation(self) -> Optional[np.ndarray]:
+        """How well the inputs excite every FE mode, as in the placement tab; None without an input on the model."""
+        m = self.model
+        at = [(int(self._rows[k]), v) for k, v in self._forces if self._rows[k] >= 0]
+        if m is None or m.phi is None or not at:
+            return None
+        if self._peak[0] is not m.phi:
+            use = np.flatnonzero(m.on_surface) if m.on_surface.any() else np.arange(len(m.points))
+            self._peak = (m.phi, placement.peaks(m.phi, use))
+        drives = [placement.Drive(n, "Custom", tuple(v)) for n, v in at]
+        return placement.excitation(m.phi, self._peak[1], drives, self._normals).max(axis=0)
+
     def _set_basis(self, modes):
         if self.model is None:
             return
@@ -1449,7 +1551,26 @@ class ModeShapesTab(QWidget):
         fill(t, n, test_row)
         for c in (2, 3, 4):
             t.setColumnHidden(c, not has_fe)
-        fill(self.t_fe, len(m.freqs) if has_fe else 0, lambda r: (str(r + 1), f"{m.freqs[r] + 0.0:.2f}".replace("-0.00", "0.00")), set(self.basis))
+        e = self._excited = self._excitation()
+
+        def fe_row(r):
+            return (str(r + 1), f"{m.freqs[r] + 0.0:.2f}".replace("-0.00", "0.00"),
+                    "" if e is None else f"{100 * e[r]:.0f} %")
+        fill(self.t_fe, len(m.freqs) if has_fe else 0, fe_row, set(self.basis))
+        self.t_fe.setColumnHidden(2, e is None)
+        for a in self.a_excited:
+            a.setEnabled(e is not None)
+        if e is not None:
+            self.t_fe.blockSignals(True)
+            for r in np.flatnonzero(e < placement.WEAK):
+                self.t_fe.item(int(r), 2).setForeground(QColor(C.red if r in self.basis else C.gray))
+            self.t_fe.blockSignals(False)
+            n_in, measured = len(self._forces), not self.inputs.text().strip()
+            self.t_fe.horizontalHeaderItem(2).setToolTip(
+                f"How well {'the input excites' if n_in == 1 else f'the best of the {n_in} inputs excites'} the mode: its "
+                "motion there along the force,\nin percent of its largest motion. Below "
+                f"{100 * placement.WEAK:.0f} % the test hardly contains the mode: rather leave it out of the basis.\n"
+                + ("Inputs: the references of the measurement." if measured else "Inputs: as given above."))
         self.e_basis.setText(fe.format_modes(self.basis))
         self.fe_modes.setVisible(has_fe)
         self._enable()

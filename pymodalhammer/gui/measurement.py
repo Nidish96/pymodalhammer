@@ -26,11 +26,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QProgressBar, QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
+from .. import modal
 from ..config import DIRECTIONS, POINT_MODES, ChannelConfig, SaveConfig
 from ..processing import (ACCEPTED, FLAGGED, PENDING, REJECTED, Hit, PointSession,
                           force_rolloff)
 from .colors import C, solid_button
 from .plots import DualAxisPlot, FRFStack, export_dialog, status_color
+from .widget_state import restore, values
 
 OVERLAYS = ["All hits (averaged ones in colour)", "Averaged hits only", "Selected / last hit only"]
 HIT_COLS = ["#", "Seg.", "Time (s)", "Hammer peak", "Status", "Checks / notes"]
@@ -313,6 +315,30 @@ class MeasurementTab(QWidget):
         fh.addStretch()
         fh.addWidget(self.navg)
         fl2.addLayout(fh)
+        self.mif_sel = QComboBox()                  # visual aids from all responses together
+        self.mif_sel.addItem("Off")
+        for k, tip in modal.MIFS.items():
+            self.mif_sel.addItem(k)
+            self.mif_sel.setItemData(self.mif_sel.count() - 1, tip, Qt.ToolTipRole)
+        self.mif_sel.setToolTip("Mode indicator function of all responses, for the ticked estimators.\n"
+                                "CMIF and QMIF peak at modes, MMIF and NMIF dip towards 0.")
+        self.coh_cb = QCheckBox("Combined coherence")
+        self.coh_cb.setToolTip("Coherence of all responses together, each weighted by its power:\n"
+                               "how much of the whole response the hammer force explains.\n"
+                               "The thin line is the lowest single response: it drops at every antiresonance,\n"
+                               "but if it is low everywhere, one sensor or cable is bad.\n"
+                               "With a single hit every coherence is 1.")
+        self.coh_note = QLabel()
+        self.coh_note.hide()
+        self.mif_sel.currentIndexChanged.connect(self._redraw_all)
+        self.coh_cb.toggled.connect(self._redraw_all)
+        self.coh_cb.toggled.connect(self.coh_note.setVisible)
+        ah = QHBoxLayout()
+        ah.addWidget(QLabel("<b>All responses</b>  mode indicator:"))
+        for x in (self.mif_sel, self.coh_cb, self.coh_note):
+            ah.addWidget(x)
+        ah.addStretch()
+        fl2.addLayout(ah)
         fl2.addWidget(self.frf, 1)
         self.right_tabs = QTabWidget()
         self.right_tabs.addTab(tsp, "Time domain")
@@ -444,6 +470,33 @@ class MeasurementTab(QWidget):
         self._update_buttons()
         self._redraw()
 
+    # ------------------------------------------------------------------ workspace
+    def _look(self) -> dict:
+        return {**{f"est_{k}": cb for k, cb in self.est_cb.items()}, "single": self.single, "indicator": self.mif_sel,
+                "combined": self.coh_cb, "response": self.resp, "overlay": self.overlay, "zoom": self.zoom,
+                "page": self.right_tabs}
+
+    def state(self) -> dict:
+        """The view and the log; the point itself belongs to the main window."""
+        return {"look": {**values(self._look()), "log": self.log.toPlainText(), "phase": self.phase.text()}}
+
+    def set_state(self, d: dict, session: Optional[PointSession], trig_level: float = 0.0):
+        self.set_session(session, trig_level)
+        self.health.setText("")
+        self.live.set_curves([], [])
+        self.hit_sum.setText("")
+        if session is not None and session.hits:
+            for i in range(len(session.hits)):
+                self._add_row(i)
+            pending = session.pending()
+            if pending:
+                self._ask(session.hits[pending[0]])
+            self._after_change()
+        look = d["look"]
+        restore(self._look(), look)
+        self.log.setPlainText(look.get("log", ""))
+        self.phase.setText(look.get("phase", "Idle"))
+
     def _set_time_only(self, on: bool):
         """Only the hammer channel: hide the response plots and the FRF tab; nothing to save in the
         frequency domain."""
@@ -503,14 +556,17 @@ class MeasurementTab(QWidget):
         self.session.add(hit)
         self._add_row(len(self.session.hits) - 1)
         if hit.status == PENDING:
-            why = hit.reason or "manual review"
-            self.review_txt.setText(f"<b>Hit {hit.number} waits for your decision</b> — {why}. "
-                                    f"Hammer peak {hit.peaks[self.session.ref_i]:.4g} "
-                                    f"{self.channels[self.session.ref_i].units}. Acquisition is paused until you decide.")
-            self.review.setVisible(True)
+            self._ask(hit)
         self.table.clearSelection()
         self.table.scrollToBottom()
         self._after_change()
+
+    def _ask(self, hit: Hit):
+        why = hit.reason or "manual review"
+        self.review_txt.setText(f"<b>Hit {hit.number} waits for your decision</b> — {why}. "
+                                f"Hammer peak {hit.peaks[self.session.ref_i]:.4g} "
+                                f"{self.channels[self.session.ref_i].units}. Acquisition is paused until you decide.")
+        self.review.setVisible(True)
 
     def _decide(self, accept: bool):
         if self.session is None:
@@ -701,6 +757,42 @@ class MeasurementTab(QWidget):
                 it.setDownsampling(auto=True, method="peak")
                 it.setClipToView(True)
 
+    def _redraw_all(self, *_):
+        """Mode indicator function and combined coherence: from all responses, except further force channels."""
+        s, kind = self.session, self.mif_sel.currentText()
+        res = None if s is None else s.result()
+        self.coh_note.setText(f"<span style='color:{C.ink}'>━ <b>all</b></span> &nbsp;<span style='color:{C.purple}'>━ "
+                              f"selected</span> &nbsp;<span style='color:{C.gray}'>─ lowest</span>")
+        if kind not in modal.MIFS:
+            self.frf.set_mif([], None)
+        elif res is None:
+            self.frf.set_mif([], {}, kind, kind in modal.LOG_MIFS)
+        if res is None:
+            self.frf.set_combined([])
+            return
+        ch = [self.channels[i] for i in res.resp_i]
+        rows = [j for j, c in enumerate(ch) if not modal.is_force(c.units, c.sensor_type)] or list(range(len(ch)))
+        f, units = res.freqs[1:], [ch[j].units for j in rows]
+        H = {k: getattr(res, k)[rows][:, 1:] for k in ("H1", "H2", "Hv")}
+        top = force_rolloff(res.freqs, np.sqrt(res.Gxx), -20.0)     # no noise from above in the scaling
+        band = f <= top
+        scale = modal.unit_scales(H["H1"][:, band if band.any() else slice(None)], units)[:, None]
+        if self.coh_cb.isChecked():
+            coh = res.coherence[rows][:, 1:]
+            self.frf.set_combined(f, modal.combined_coherence(scale * H["H1"], scale * H["H2"], coh), coh.min(axis=0))
+        else:
+            self.frf.set_combined([])
+        if kind in modal.MIFS:
+            deriv = np.array([modal.derivative(ch[j].units, ch[j].sensor_type) for j in rows])
+            log = kind in modal.LOG_MIFS
+            curves = {}
+            for k, cb in self.est_cb.items():
+                if cb.isChecked():
+                    y = modal.mif(kind, (scale * H[k])[:, None, :], deriv)[0]
+                    curves[k] = np.maximum(y, 1e-30) if log else y
+            unit = f"  [{units[0]}/{self.channels[s.ref_i].units}]" if len(set(units)) == 1 else "  [scaled]"
+            self.frf.set_mif(f, curves, kind + (unit if log else ""), log)
+
     def _redraw_frf(self, *_):
         s = self.session
         if s is None:
@@ -717,6 +809,7 @@ class MeasurementTab(QWidget):
             curves = {k: getattr(res, k)[jj][1:] if self.est_cb[k].isChecked() else None for k in ("H1", "H2", "Hv")}
             self.frf.set_frf(res.freqs[1:], curves, res.coherence[jj][1:], f"|H|  [{cr.units}/{cf.units}]")
             self.navg.setText(f"{res.n_avg} average(s)")
+        self._redraw_all()
         cur = self._current()
         if self.single.isChecked() and cur and j is not None:
             h = s.hits[cur[-1]]
